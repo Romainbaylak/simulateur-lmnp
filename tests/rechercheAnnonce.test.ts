@@ -64,6 +64,7 @@ test("Une seule requête payante pour les doublons, cache et quota avant envoi",
   assert.equal((await recherche(url + "1")).etat, "limite");
   assert.equal(requetes.length, 1);
   const body = JSON.parse(String(requetes[0].body));
+  assert.equal(body.model, "gpt-5.4-nano");
   assert.equal(body.store, false);
   assert.equal(body.max_tool_calls, 2);
   assert.deepEqual(body.tools[0].filters.allowed_domains, ["pap.fr"]);
