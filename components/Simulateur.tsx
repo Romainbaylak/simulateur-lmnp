@@ -311,6 +311,9 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   const [annonceUrl, setAnnonceUrl] = useState("");
   const [annonceEnCours, setAnnonceEnCours] = useState(false);
   const [annonceErreur, setAnnonceErreur] = useState<string | null>(null);
+  const [annonceContenu, setAnnonceContenu] = useState("");
+  const [montrerColler, setMontrerColler] = useState(false);
+  const [annoncePartielle, setAnnoncePartielle] = useState<AnnonceExtraite | null>(null);
   const [annonceLue, setAnnonceLue] = useState<AnnonceExtraite | null>(null);
   const [estimations, setEstimations] = useState<Estimation[]>([]);
   const [champsEstimes, setChampsEstimes] = useState<Set<string>>(new Set());
@@ -660,7 +663,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
 
   /* ── Import d'une annonce ────────────────────────────────────────────── */
 
-  const lancerLectureAnnonce = async () => {
+  const lancerLectureAnnonce = async (contenu?: string) => {
     const url = annonceUrl.trim();
     if (!url) { setAnnonceErreur("Collez d'abord le lien de l'annonce."); return; }
     if (isSimBlocked()) { setShowSimLimite(true); return; }
@@ -671,17 +674,21 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
       const rep = await fetch("/api/annonce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url, contenu: contenu ?? "" }),
       });
       const data = await rep.json();
 
       if (!data?.ok) {
         setAnnonceEnCours(false);
-        setAnnonceErreur(
-          `${data?.message ?? "L'annonce n'a pas pu être lue."} Vous pouvez saisir les informations à la main : tout le reste de la simulation est identique.`,
-        );
+        setAnnonceErreur(data?.message ?? "L'annonce n'a pas pu être lue.");
+        setAnnoncePartielle((data?.partielle as AnnonceExtraite) ?? null);
+        // Le copier-coller contourne les protections anti-robot des portails
+        setMontrerColler(true);
         return;
       }
+      setMontrerColler(false);
+      setAnnonceContenu("");
+      setAnnoncePartielle(null);
 
       // Le prix vient de l'annonce : on neutralise le recalcul automatique
       prixVientDeLAnnonce.current = true;
@@ -745,6 +752,23 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
 
   const repasserAuLien = () => {
     setVueSaisie("url");
+    setAnnonceErreur(null);
+  };
+
+  /** Passe au formulaire en reprenant ce que l'adresse a tout de même révélé. */
+  const basculerManuel = () => {
+    const p = annoncePartielle;
+    if (p) {
+      setForm(prev => ({
+        ...prev,
+        type: p.type ?? prev.type,
+        surface: p.surface ? String(Math.round(p.surface)) : prev.surface,
+        villeKey: p.villeKey ?? prev.villeKey,
+        villeLabel: p.villeLabel ?? prev.villeLabel,
+        prix: p.prix ? String(Math.round(p.prix)) : prev.prix,
+      }));
+    }
+    setVueSaisie("formulaire");
     setAnnonceErreur(null);
   };
 
@@ -1150,14 +1174,68 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
               )}
 
               {annonceErreur && (
-                <div className="mt-4 rounded-xl px-4 py-3 text-left"
-                  style={{ background: "rgba(176,58,42,0.07)", border: "1px solid rgba(176,58,42,0.25)" }}>
+                <div className="mt-4 rounded-xl p-4 md:p-5 text-left"
+                  style={{ background: "rgba(176,58,42,0.06)", border: "1px solid rgba(176,58,42,0.25)" }}>
                   <p className="text-[13px]" style={{ color: "#8A2E20", lineHeight: 1.55 }}>{annonceErreur}</p>
-                  <button onClick={() => { setVueSaisie("formulaire"); setAnnonceErreur(null); }}
-                    className="mt-2.5 text-[13px] font-bold underline"
-                    style={{ color: "#B03A2A", background: "none", border: "none", cursor: "pointer", padding: 0 }}>
-                    Rentrer les informations manuellement →
-                  </button>
+
+                  {annoncePartielle && (
+                    <p className="text-[12.5px] mt-2" style={{ color: "rgba(26,22,18,0.6)", lineHeight: 1.5 }}>
+                      Le lien nous a tout de même appris :{" "}
+                      <strong style={{ color: "#1A1612" }}>{[
+                        annoncePartielle.type === "ma" ? "maison" : "appartement",
+                        annoncePartielle.pieces ? `${annoncePartielle.pieces} pièces` : null,
+                        annoncePartielle.surface ? `${annoncePartielle.surface} m²` : null,
+                        annoncePartielle.villeLabel || null,
+                      ].filter(Boolean).join(" · ")}</strong>. Ces champs seront déjà remplis.
+                    </p>
+                  )}
+
+                  {/* Solution 1 — le copier-coller, qui marche sur tous les sites */}
+                  {montrerColler && (
+                    <div className="mt-4 rounded-xl p-4" style={{ background: "#F5F0E8", border: "1px solid rgba(26,22,18,0.12)" }}>
+                      <div className="flex items-baseline gap-2 mb-1.5">
+                        <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold"
+                          style={{ background: "#1A7A52", color: "#F5F0E8" }}>1</span>
+                        <span className="text-[13.5px] font-bold" style={{ color: "#1A1612" }}>
+                          Collez le contenu de l&apos;annonce
+                        </span>
+                      </div>
+                      <p className="text-[12.5px] mb-2.5 pl-7" style={{ color: "rgba(26,22,18,0.6)", lineHeight: 1.55 }}>
+                        Sur la page de l&apos;annonce, sélectionnez tout ({isMobile ? "appui long puis « Tout sélectionner »" : "Ctrl+A"}),
+                        copiez ({isMobile ? "« Copier »" : "Ctrl+C"}), puis collez ici. Le site ne peut pas s&apos;y opposer.
+                      </p>
+                      <textarea
+                        value={annonceContenu}
+                        onChange={e => setAnnonceContenu(e.target.value)}
+                        rows={4}
+                        placeholder="Collez ici le contenu de la page de l'annonce…"
+                        className="w-full px-3 py-2.5 text-[13px] rounded-lg resize-y focus:outline-none focus:ring-1 focus:ring-[#C95B2A]"
+                        style={{ background: "#FDFBF7", border: "0.5px solid rgba(26,22,18,0.15)", color: "#1A1612" }}
+                      />
+                      <button
+                        onClick={() => lancerLectureAnnonce(annonceContenu)}
+                        disabled={annonceEnCours || annonceContenu.trim().length < 120}
+                        className="mt-2.5 w-full md:w-auto px-6 py-2.5 rounded-lg text-[13.5px] font-bold transition-opacity hover:opacity-[0.88]"
+                        style={{
+                          background: annonceContenu.trim().length < 120 ? "rgba(26,122,82,0.3)" : "#1A7A52",
+                          color: "#F5F0E8", border: "none",
+                          cursor: annonceContenu.trim().length < 120 ? "not-allowed" : "pointer",
+                        }}>
+                        {annonceEnCours ? "Lecture…" : "Lire le contenu collé →"}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Solution 2 — la saisie manuelle */}
+                  <div className="mt-3 flex items-baseline gap-2">
+                    <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold"
+                      style={{ background: "rgba(26,22,18,0.12)", color: "rgba(26,22,18,0.6)" }}>2</span>
+                    <button onClick={basculerManuel}
+                      className="text-[13px] font-bold underline text-left"
+                      style={{ color: "#B03A2A", background: "none", border: "none", cursor: "pointer", padding: 0 }}>
+                      Rentrer les informations manuellement →
+                    </button>
+                  </div>
                 </div>
               )}
 

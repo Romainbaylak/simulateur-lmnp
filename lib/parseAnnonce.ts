@@ -109,9 +109,10 @@ export function trouverVille(texte: string): { key: string; label: string } | nu
   if (!texte) return null;
   const plat = sansAccent(texte);
 
-  // Arrondissement explicite : « Paris 11e », « Lyon 3ème »
-  const arr = plat.match(/\b(paris|lyon|marseille)\s*(\d{1,2})\s*(?:er|e|eme|ème|ieme)?\b/);
-  if (arr) {
+  // Arrondissement explicite : « Paris 11e », « Lyon 3ème ». On parcourt
+  // toutes les occurrences : une adresse contient souvent le département
+  // (« paris-75 ») avant l'arrondissement réel (« paris-11eme »).
+  for (const arr of Array.from(plat.matchAll(/\b(paris|lyon|marseille)[\s-]*(\d{1,2})\s*(?:er|e|eme|ieme)?\b/g))) {
     const key = `${arr[1]}-${parseInt(arr[2], 10)}`;
     if (loyersData[key]) return { key, label: loyersData[key].label };
   }
@@ -304,6 +305,46 @@ function lireTexte(html: string, a: AnnonceExtraite): void {
   }
 }
 
+/* ── Étape 0 : l'adresse elle-même ───────────────────────────────────────
+   Les portails décrivent le bien dans le chemin de l'URL :
+   « /annonce/achat/ile-de-france/paris-75/paris-11eme/appartement-3-pieces-62m2 ».
+   C'est peu, mais c'est lisible même quand la page est inaccessible. */
+
+export function lireAdresse(url: string, a: AnnonceExtraite): void {
+  let chemin: string;
+  try { chemin = decodeURIComponent(new URL(url).pathname + " " + new URL(url).search); }
+  catch { return; }
+  const plat = sansAccent(chemin).replace(/[/_+]/g, " ");
+
+  if (a.type == null) {
+    if (/\bmaison|villa|longere|fermette\b/.test(plat)) a.type = "ma";
+    else if (/\bappartement|studio|duplex|loft\b/.test(plat)) a.type = "ap";
+  }
+  if (a.pieces == null) {
+    const m = plat.match(/(\d{1,2})\s*-?\s*pieces?\b/) ?? plat.match(/\bt-?(\d{1,2})\b/);
+    const p = nombre(m?.[1]);
+    if (p && p >= 1 && p <= 30) a.pieces = p;
+  }
+  if (a.surface == null) {
+    const m = plat.match(/(\d{2,4})\s*-?\s*m2\b/);
+    const sf = nombre(m?.[1]);
+    if (sf && sf >= 6 && sf <= 2000) a.surface = sf;
+  }
+  if (a.prix == null) {
+    const m = plat.match(/(\d{5,8})\s*-?\s*(?:euros?|eur)\b/);
+    const pr = nombre(m?.[1]);
+    if (pr && pr >= 10000 && pr <= 50_000_000) a.prix = pr;
+  }
+  if (!a.villeKey) {
+    const v = trouverVille(chemin.replace(/[/_-]/g, " "));
+    if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
+  }
+  if (!a.codePostal) {
+    const m = plat.match(/\b(\d{5})\b/);
+    if (m) a.codePostal = m[1];
+  }
+}
+
 /* ── Point d'entrée ──────────────────────────────────────────────────────── */
 
 export function parseAnnonce(html: string, url: string): AnnonceExtraite {
@@ -312,8 +353,25 @@ export function parseAnnonce(html: string, url: string): AnnonceExtraite {
   lireMeta(html, a);
   lireEtatInitial(html, a);
   lireTexte(html, a);
+  lireAdresse(url, a);
 
   // Le code postal reste la source la plus fiable pour la commune
+  if (a.codePostal && !a.villeKey) {
+    const v = trouverVille(a.codePostal);
+    if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
+  }
+  if (!a.type) a.type = "ap";
+  return a;
+}
+
+/** Lecture d'une annonce copiée-collée par le client : seul le texte compte. */
+export function parseContenuColle(contenu: string, url: string): AnnonceExtraite {
+  const a: AnnonceExtraite = { url, source: portailDe(url) ?? "Annonce" };
+  // Un copier-coller depuis le navigateur peut contenir du HTML comme du texte
+  lireJsonLd(contenu, a);
+  lireEtatInitial(contenu, a);
+  lireTexte(contenu, a);
+  lireAdresse(url, a);
   if (a.codePostal && !a.villeKey) {
     const v = trouverVille(a.codePostal);
     if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
