@@ -11,8 +11,8 @@ type TMI = 0 | 11 | 30 | 41 | 45;
 
 interface Props {
   /** Résumé du bien repris de l'annonce, affiché en tête du popup. */
-  resume?: { titre?: string; prix?: number; surface?: number; ville?: string; source?: string };
-  onValider: (p: ProfilInvestisseur) => void;
+  resume?: { titre?: string; prix?: number; surface?: number; loyer?: string; loyerEstime?: boolean; ville?: string; source?: string };
+  onValider: (p: ProfilInvestisseur, simuler: boolean) => void;
   onFermer: () => void;
 }
 
@@ -61,9 +61,9 @@ export default function PopupProfilInvestisseur({ resume, onValider, onFermer }:
     setVeutSauver(false);
   };
 
-  const valider = async () => {
+  const valider = async (simuler: boolean) => {
     if (veutSauver) await enregistrer();
-    onValider(p);
+    onValider(p, simuler);
   };
 
   return (
@@ -85,7 +85,7 @@ export default function PopupProfilInvestisseur({ resume, onValider, onFermer }:
               Votre situation
             </h2>
             <p className="text-[13px] mt-1.5" style={{ color: "rgba(26,22,18,0.55)", lineHeight: 1.55 }}>
-              L&apos;annonce donne le bien ; ces quelques informations vous concernent et complètent la simulation.
+              Vérifiez les données du bien et complétez votre financement.
             </p>
           </div>
 
@@ -96,13 +96,14 @@ export default function PopupProfilInvestisseur({ resume, onValider, onFermer }:
                 <span className="flex-shrink-0 text-[13px] mt-0.5" style={{ color: "#1A7A52" }}>✓</span>
                 <div className="min-w-0">
                   <div className="text-[12px] font-bold" style={{ color: "#1A7A52" }}>
-                    Annonce lue{resume.source ? ` sur ${resume.source}` : ""}
+                    Annonce importée{resume.source ? ` · ${resume.source}` : ""}
                   </div>
                   <div className="text-[13px] mt-0.5" style={{ color: "rgba(26,22,18,0.75)", lineHeight: 1.5 }}>
                     {[
                       resume.prix ? fEuro(resume.prix) : null,
                       resume.surface ? `${resume.surface} m²` : null,
                       resume.ville || null,
+                      resume.loyer && (resume.loyerEstime ? "Loyer estimé " : "Loyer ") + fEuro(Number(resume.loyer)) + "/mois",
                     ].filter(Boolean).join(" · ")}
                   </div>
                 </div>
@@ -225,8 +226,11 @@ export default function PopupProfilInvestisseur({ resume, onValider, onFermer }:
             )}
           </div>
 
+          <button type="button" onClick={() => valider(false)} disabled={enCours} className="mt-4 w-full text-sm font-semibold underline text-[#4E1F12]">
+            Vérifier le formulaire prérempli
+          </button>
           {/* Validation */}
-          <button type="button" onClick={valider}
+          <button type="button" onClick={() => valider(true)} disabled={enCours}
             className="mt-5 w-full py-4 rounded-xl text-base font-semibold transition-opacity hover:opacity-[0.88]"
             style={{ background: "#C95B2A", color: "#F5F0E8", border: "none", cursor: "pointer", letterSpacing: "0.01em" }}>
             Lancer la simulation →

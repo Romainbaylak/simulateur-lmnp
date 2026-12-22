@@ -6,6 +6,7 @@
 // complète par des motifs de texte. Chaque étape ne remplit que les champs
 // encore vides : aucune n'écrase une donnée déjà trouvée.
 
+import { load, type CheerioAPI } from "cheerio/slim";
 import { allVillesList, loyersData } from "@/data/loyers";
 import type { AnnonceExtraite } from "./estimations";
 
@@ -43,11 +44,19 @@ export function portailDe(url: string): string | null {
   } catch { return null; }
 }
 
-export function urlValide(url: string): boolean {
+/** Accepte aussi les liens sans protocole et les messages de partage mobiles. */
+export function normaliserLien(saisie: string): URL | null {
+  const texte = saisie.trim();
+  if (!texte || texte.length > 4096) return null;
+  const partage = texte.match(/(?:^|\s)(https?:\/\/[^\s<>"]+)/i)?.[1];
+  const lien = partage ? partage.replace(/[.,;!?]+$/, "") : texte;
   try {
-    const u = new URL(url.trim());
-    return (u.protocol === "https:" || u.protocol === "http:") && !!u.hostname.includes(".");
-  } catch { return false; }
+    const u = new URL(/^[a-z][\w+.-]*:/i.test(lien) ? lien : "https://" + lien);
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.port ||
+        !u.hostname.includes(".") || /(?:^|\.)(?:internal|localhost|local|test|invalid)\.?$|^[0-9.]+$/i.test(u.hostname)) return null;
+    u.hash = "";
+    return u;
+  } catch { return null; }
 }
 
 /* ── Utilitaires ─────────────────────────────────────────────────────────── */
@@ -56,33 +65,18 @@ const sansAccent = (s: string) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /** Lit un nombre français : « 250 000 », « 250.000 », « 65,5 ». */
-function nombre(brut: string | number | null | undefined): number | null {
+function nombre(brut: unknown): number | null {
   if (brut == null) return null;
   if (typeof brut === "number") return Number.isFinite(brut) ? brut : null;
+  if (typeof brut !== "string") return null;
   const net = brut
     .replace(/[\u00a0\u202f\s]/g, "")
-    .replace(/[^\d.,-]/g, "")
+    .replace(/(?:€|euros?|eur|m²|m2)$/i, "")
     .replace(/\.(?=\d{3}\b)/g, "")
     .replace(",", ".");
-  const n = parseFloat(net);
+  const n = Number(net);
   return Number.isFinite(n) ? n : null;
 }
-
-/** Décode les entités HTML les plus courantes. */
-function deHtml(s: string): string {
-  return s
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;/gi, " ")
-    .replace(/&amp;|&#38;/gi, "&")
-    .replace(/&quot;|&#34;/gi, '"')
-    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(parseInt(d, 10)))
-    .replace(/&eacute;/gi, "é").replace(/&egrave;/gi, "è").replace(/&agrave;/gi, "à")
-    .replace(/&ccedil;/gi, "ç").replace(/&ocirc;/gi, "ô").replace(/&ecirc;/gi, "ê")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/* ── Villes ──────────────────────────────────────────────────────────────── */
 
 const VILLES_TRI = [...allVillesList].sort((a, b) => b.label.length - a.label.length);
 
@@ -107,7 +101,7 @@ function villeParCodePostal(cp: string): { key: string; label: string } | null {
 /** Reconnaît une commune dans un texte libre (nom ou code postal). */
 export function trouverVille(texte: string): { key: string; label: string } | null {
   if (!texte) return null;
-  const plat = sansAccent(texte);
+  const plat = sansAccent(texte).replace(/[-_]/g, " ");
 
   // Arrondissement explicite : « Paris 11e », « Lyon 3ème ». On parcourt
   // toutes les occurrences : une adresse contient souvent le département
@@ -117,15 +111,15 @@ export function trouverVille(texte: string): { key: string; label: string } | nu
     if (loyersData[key]) return { key, label: loyersData[key].label };
   }
 
-  const cp = texte.match(/\b(\d{5})\b/);
+  const cp = texte.match(/\b((?:75|69|13)0\d{2})\b(?!\s*€)/);
   if (cp) {
     const parCp = villeParCodePostal(cp[1]);
     if (parCp && loyersData[parCp.key]) return parCp;
   }
 
   for (const v of VILLES_TRI) {
-    const l = sansAccent(v.label);
-    if (l.length < 4) continue;
+    const l = sansAccent(v.label).replace(/-/g, " ");
+    if (l.length < 3) continue;
     if (new RegExp(`(^|[^a-z0-9])${l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(plat)) {
       return { key: v.key, label: v.label };
     }
@@ -133,254 +127,246 @@ export function trouverVille(texte: string): { key: string; label: string } | nu
   return null;
 }
 
-/* ── Étape 1 : JSON-LD ───────────────────────────────────────────────────── */
+type Objet = Record<string, unknown>;
+const objet = (v: unknown): Objet => v && typeof v === "object" && !Array.isArray(v) ? v as Objet : {};
+const liste = (v: unknown): unknown[] => Array.isArray(v) ? v : v == null ? [] : [v];
+const chaine = (v: unknown) => typeof v === "string" ? v.trim() : "";
+const propre = (v: unknown) => load(chaine(v).slice(0, 10000)).text().replace(/\s+/g, " ").trim();
 
-type Brut = Record<string, unknown>;
-
-function aplatirJsonLd(noeud: unknown, out: Brut[]): void {
-  if (!noeud) return;
-  if (Array.isArray(noeud)) { noeud.forEach(n => aplatirJsonLd(n, out)); return; }
-  if (typeof noeud !== "object") return;
-  const o = noeud as Brut;
-  out.push(o);
-  if (o["@graph"]) aplatirJsonLd(o["@graph"], out);
-  if (o.mainEntity) aplatirJsonLd(o.mainEntity, out);
-  if (o.itemListElement) aplatirJsonLd(o.itemListElement, out);
-  if (o.item) aplatirJsonLd(o.item, out);
+function mesure(v: unknown, min: number, max: number) {
+  const valeur = liste(v)[0];
+  const n = nombre(objet(valeur).value ?? objet(valeur).amount ?? valeur);
+  return n != null && n >= min && n <= max ? n : undefined;
 }
 
-function lireJsonLd(html: string, a: AnnonceExtraite): void {
-  const blocs = html.match(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi) ?? [];
-  const noeuds: Brut[] = [];
-  for (const bloc of blocs) {
-    const corps = bloc.replace(/^<script[^>]*>/i, "").replace(/<\/script>$/i, "").trim();
-    try { aplatirJsonLd(JSON.parse(corps), noeuds); } catch { /* bloc illisible, on continue */ }
-  }
-  for (const n of noeuds) {
-    const offres = (Array.isArray(n.offers) ? n.offers[0] : n.offers) as Brut | undefined;
-    if (a.prix == null) {
-      const p = nombre((offres?.price ?? n.price ?? offres?.lowPrice) as string | number | undefined);
-      if (p && p > 1000) a.prix = p;
-    }
-    if (a.surface == null) {
-      const fs = n.floorSize as Brut | undefined;
-      const s = nombre((fs?.value ?? n.floorSize ?? n.area) as string | number | undefined);
-      if (s && s > 5 && s < 2000) a.surface = s;
-    }
-    if (a.pieces == null) {
-      const p = nombre((n.numberOfRooms ?? n.numberOfRoomsTotal) as string | number | undefined);
-      if (p && p > 0 && p < 30) a.pieces = p;
-    }
-    if (!a.titre && typeof n.name === "string") a.titre = deHtml(n.name);
-    if (!a.description && typeof n.description === "string") a.description = deHtml(n.description).slice(0, 600);
-    const adr = n.address as Brut | undefined;
-    if (adr) {
-      if (!a.villeLabel && typeof adr.addressLocality === "string") {
-        const v = trouverVille(String(adr.addressLocality) + " " + String(adr.postalCode ?? ""));
-        if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
-        else a.villeLabel = deHtml(String(adr.addressLocality));
+function localiser(a: AnnonceExtraite, ville: unknown, cp: unknown) {
+  if (!a.codePostal && /^\d{5}$/.test(String(cp))) a.codePostal = String(cp);
+  const nom = chaine(ville).slice(0, 80);
+  const v = trouverVille(a.codePostal ?? "") ?? trouverVille(nom);
+  if (v && !a.villeKey) { a.villeKey = v.key; a.villeLabel = v.label; }
+  else if (nom && !a.villeLabel) a.villeLabel = nom;
+}
+
+function typeBien(texte: string) {
+  const mot = sansAccent(texte).match(/\b(maison|villa|longere|fermette|house|singlefamilyresidence|appartement|apartment|studio|duplex|loft|[tf]\s?\d)\b/)?.[1];
+  if (mot) return /^(maison|villa|longere|fermette|house|singlefamilyresidence)$/.test(mot) ? "ma" : "ap";
+}
+
+// Ne jamais emprunter l'adresse de l'agence, du site ou d'une annonce voisine.
+function lireSchema($: CheerioAPI, a: AnnonceExtraite) {
+  const noeuds: Objet[] = [];
+  for (const script of $('script[type="application/ld+json"]').toArray()) {
+    try {
+      for (const racine of liste(JSON.parse($(script).text()))) {
+        noeuds.push(objet(racine), ...liste(objet(racine)["@graph"]).map(objet));
       }
-      if (!a.codePostal && adr.postalCode) a.codePostal = String(adr.postalCode);
+    } catch { /* Certains portails livrent plusieurs blocs, dont un mal formé. */ }
+  }
+  const parId = new Map(noeuds.filter(n => n["@id"]).map(n => [n["@id"], n]));
+  const resoudre = (v: unknown) => {
+    const o = objet(liste(v)[0]);
+    return parId.get(o["@id"]) ?? o;
+  };
+  const est = (n: Objet, re: RegExp) => liste(n["@type"]).some(t => re.test(chaine(t)));
+  const bien = (n: Objet) => est(n, /^(RealEstateListing|Apartment|House|SingleFamilyResidence|Residence|Accommodation|Product|Offer)$/i);
+  const principale = noeuds.find(n => est(n, /^RealEstateListing$/i))
+    ?? noeuds.map(n => resoudre(n.mainEntity)).find(bien)
+    ?? noeuds.find(bien)
+    ?? noeuds.find(n => !n["@type"] && (n.offers || n.floorSize));
+  if (!principale) return;
+  const offre = resoudre(principale.offers);
+  const specification = resoudre(offre.priceSpecification ?? principale.priceSpecification);
+  const propriete = resoudre(principale.itemOffered ?? offre.itemOffered ?? principale.mainEntity ?? principale.about);
+  for (const n of [principale, propriete]) {
+    const champs: Objet = {};
+    for (const p of liste(n.additionalProperty).map(objet)) {
+      champs[sansAccent(chaine(p.name))] = p.value;
     }
+    const o = resoudre(n.offers);
+    if (!o.priceCurrency || o.priceCurrency === "EUR") {
+      a.prix ??= mesure(o.price ?? n.price ?? specification.price, 5000, 50_000_000);
+    }
+    a.surface ??= mesure(n.floorSize ?? n.livingArea ?? n.area ?? champs["surface habitable"] ?? champs.surface, 6, 2000);
+    a.pieces ??= mesure(n.numberOfRooms ?? n.numberOfRoomsTotal ?? champs["nombre de pieces"], 1, 30);
+    a.titre ||= propre(n.name).slice(0, 240) || undefined;
+    a.description ||= propre(n.description).slice(0, 1500) || undefined;
+    a.type ??= typeBien([n["@type"], champs["type de bien"], n.name].join(" "));
+    const adr = resoudre(n.address);
+    localiser(a, adr.addressLocality, adr.postalCode);
   }
 }
 
-/* ── Étape 2 : OpenGraph et balises meta ─────────────────────────────────── */
-
-function meta(html: string, cle: string): string | null {
-  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${cle}["'][^>]*>`, "i");
-  const balise = html.match(re)?.[0];
-  if (!balise) return null;
-  const val = balise.match(/content=["']([^"']*)["']/i)?.[1];
-  return val ? deHtml(val) : null;
+function lireMeta($: CheerioAPI, a: AnnonceExtraite) {
+  const meta = (cle: string) => {
+    const tag = $(`meta[property="${cle}"],meta[name="${cle}"],[itemprop="${cle}"]`).first();
+    return tag.attr("content")?.trim() || tag.text().trim();
+  };
+  a.titre ||= (meta("og:title") || $("title").first().text() || $("h1").first().text()).trim().slice(0, 240);
+  a.description ||= (meta("og:description") || meta("description")).slice(0, 1500);
+  a.prix ??= mesure(meta("product:price:amount") || meta("og:price:amount") || meta("price"), 5000, 50_000_000);
+  a.surface ??= mesure(meta("floorSize"), 6, 2000);
+  a.pieces ??= mesure(meta("numberOfRooms"), 1, 30);
+  localiser(a, meta("addressLocality"), meta("postalCode"));
 }
 
-function lireMeta(html: string, a: AnnonceExtraite): void {
-  const titre = meta(html, "og:title") ?? html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
-  if (titre && !a.titre) a.titre = deHtml(titre);
-  const desc = meta(html, "og:description") ?? meta(html, "description");
-  if (desc && !a.description) a.description = desc.slice(0, 600);
-  if (a.prix == null) {
-    const p = nombre(meta(html, "og:price:amount") ?? meta(html, "product:price:amount"));
-    if (p && p > 1000) a.prix = p;
+// État sérialisé par Next, Nuxt ou d'autres applications. Ne pas exécuter de JS.
+// On retient un seul objet, sans combiner les prix d'une liste de résultats.
+function lireEtatInitial($: CheerioAPI, a: AnnonceExtraite) {
+  const candidats: Objet[] = [];
+  const visiter = (val: unknown, profondeur = 0) => {
+    if (profondeur > 12 || candidats.length > 50) return;
+    if (Array.isArray(val)) {
+      if (val.length === 1) visiter(val[0], profondeur + 1);
+      return;
+    }
+    const n = objet(val);
+    if (n.price || n.prix || n.sellingPrice || n.priceValue || n.listingPrice) candidats.push(n);
+    for (const [k,v] of Object.entries(n)) {
+      if (v && typeof v === "object" && !/similar|recommend|related|agency|suggest|finance|mortgage|advertis/i.test(k)) visiter(v, profondeur + 1);
+    }
+  };
+  for (const script of $("script").toArray()) {
+    const contenu = $(script).text().trim();
+    const json = $(script).is('#__NEXT_DATA__, #__NUXT_DATA__, [type="application/json"]') ? contenu :
+      contenu.match(/^(?:window\.)?__(?:INITIAL_STATE|PRELOADED_STATE|NUXT|APOLLO_STATE)__\s*=\s*([\s\S]*)/)?.[1];
+    if (!json) continue;
+    try { visiter(JSON.parse(json.replace(/;$/, ""))); } catch { /* État non JSON */ }
   }
-}
-
-/* ── Étape 3 : état initial des applications JavaScript ──────────────────── */
-
-/** Cherche une clé numérique dans un JSON brut, sans le parser entièrement. */
-function cleNumerique(json: string, cles: string[], min: number, max: number): number | null {
-  for (const cle of cles) {
-    const re = new RegExp(`"${cle}"\\s*:\\s*"?([\\d.,]+)"?`, "i");
-    const m = json.match(re);
-    const n = nombre(m?.[1]);
-    if (n != null && n >= min && n <= max) return n;
-  }
-  return null;
-}
-
-function lireEtatInitial(html: string, a: AnnonceExtraite): void {
-  const blocs = [
-    html.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i)?.[1],
-    html.match(/window\.__NUXT__\s*=\s*([\s\S]*?)<\/script>/i)?.[1],
-    html.match(/window\.__INITIAL_STATE__\s*=\s*([\s\S]*?)<\/script>/i)?.[1],
-    html.match(/window\.__PRELOADED_STATE__\s*=\s*([\s\S]*?)<\/script>/i)?.[1],
-  ].filter(Boolean) as string[];
-
-  for (const json of blocs) {
-    if (a.prix == null) a.prix = cleNumerique(json, ["price", "prix", "priceValue", "sellingPrice"], 5000, 50_000_000) ?? undefined;
-    if (a.surface == null) a.surface = cleNumerique(json, ["surface", "surfaceArea", "livingArea", "square", "area"], 6, 2000) ?? undefined;
-    if (a.pieces == null) a.pieces = cleNumerique(json, ["roomsQuantity", "rooms", "nbRooms", "pieces", "numberOfRooms"], 1, 30) ?? undefined;
-    if (a.chargesCoproMensuelles == null) {
-      a.chargesCoproMensuelles = cleNumerique(json, ["charges", "monthlyCharges", "coproCharges", "condominiumFees"], 10, 2000) ?? undefined;
-    }
-    if (a.taxeFonciere == null) {
-      a.taxeFonciere = cleNumerique(json, ["propertyTax", "taxeFonciere", "landTax"], 50, 50000) ?? undefined;
-    }
-    if (!a.codePostal) {
-      const cp = json.match(/"(?:postalCode|zipcode|zipCode|cp)"\s*:\s*"?(\d{5})"?/i)?.[1];
-      if (cp) a.codePostal = cp;
-    }
-    if (!a.villeLabel) {
-      const ville = json.match(/"(?:city|cityLabel|ville|locality)"\s*:\s*"([^"]{2,60})"/i)?.[1];
-      if (ville) {
-        const v = trouverVille(deHtml(ville) + " " + (a.codePostal ?? ""));
-        if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
-        else a.villeLabel = deHtml(ville);
-      }
-    }
+  for (const n of candidats) {
+    const attributs: Objet = {};
+    for (const champ of liste(n.attributes).map(objet)) attributs[chaine(champ.key)] = champ.value ?? champ.value_label;
+    const surface = mesure(n.livingArea ?? n.surface ?? n.surfaceArea ?? n.square ?? n.area ?? attributs.square, 6, 2000);
+    const pieces = mesure(n.roomsQuantity ?? n.rooms ?? n.nbRooms ?? n.pieces ?? n.numberOfRooms ?? attributs.rooms, 1, 30);
+    if (!surface && !pieces && !n.subject && !n.propertyType && !n.city && !n.location) continue;
+    a.prix ??= mesure(n.price ?? n.prix ?? n.sellingPrice ?? n.priceValue ?? n.listingPrice, 5000, 50_000_000);
+    a.surface ??= surface;
+    a.pieces ??= pieces;
+    a.titre ||= chaine(n.subject ?? n.title).slice(0, 240);
+    a.description ||= propre(n.body ?? n.description).slice(0, 1500);
+    a.type ??= typeBien(chaine(n.propertyType ?? n.realEstateType ?? n.subject));
+    a.chargesCoproMensuelles ??= mesure(n.monthlyCharges ?? n.monthlyCondominiumFees, 1, 3000);
+    a.taxeFonciere ??= mesure(n.taxeFonciere ?? n.propertyTax ?? n.landTax, 50, 50000);
+    const adr = objet(n.location ?? n.address);
+    localiser(a, n.city ?? n.cityLabel ?? n.ville ?? n.locality ?? adr.city ?? adr.addressLocality,
+      n.postalCode ?? n.zipcode ?? n.zipCode ?? n.cp ?? adr.zipcode ?? adr.postalCode);
+    return;
   }
 }
 
-/* ── Étape 4 : motifs de texte ───────────────────────────────────────────── */
+// Les nombres consécutifs (code postal puis prix, étage puis surface…) ne
+// forment pas forcément un seul montant. Ne joindre que les groupes de trois.
+const MONTANT = String.raw`((?:\d{1,3}(?:[ .]\d{3}){1,2}|\d{1,8})(?:[,.]\d{1,2})?)\s*(?:€|euros?\b|eur\b)`;
+function prixVente(texte: string) {
+  for (const m of Array.from(texte.matchAll(new RegExp("\\b" + MONTANT, "gi")))) {
+    const avant = texte.slice(Math.max(0, m.index! - 45), m.index);
+    const apres = texte.slice(m.index! + m[0].length);
+    if (/^\s*(?:\/|le m|du m|par (?:m|an|\/)|au m|hors honoraires|net vendeur)/i.test(apres) ||
+        /(?:honoraires|travaux|taxe fonciere|loyer|charges|mensualite|revenus?|prix (?:au|par) m[²2])[^\d€]{0,20}$/.test(avant)) continue;
+    const prix = mesure(m[1], 5000, 50_000_000);
+    if (prix) return prix;
+  }
+}
 
-function lireTexte(html: string, a: AnnonceExtraite): void {
-  // On ne garde que le corps visible, sans scripts ni styles
-  const texte = deHtml(
-    html
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-  );
-  const base = `${a.titre ?? ""} ${a.description ?? ""} ${texte}`.slice(0, 40000);
-  const plat = sansAccent(base);
+function lireTexte(texte: string, a: AnnonceExtraite) {
+  const plat = sansAccent(texte).replace(/\s+/g, " ").split(/(?:annonces|biens) similaires|vous aimerez aussi|autres biens a vendre/)[0];
+  a.prix ??= prixVente(plat);
+  const surfaceTitre = sansAccent(a.titre ?? "").match(/\b(\d{1,4}(?:[.,]\d+)?)\s*m\s*[²2]/);
+  const surface = surfaceTitre ?? plat.match(/(?:surface (?:habitable|carrez)|superficie)\s*:?\s*(\d{1,4}(?:[.,]\d+)?)\s*m\s*[²2]/)
+    ?? plat.match(/\b(\d{1,4}(?:[.,]\d+)?)\s*m\s*[²2](?![a-z0-9])/);
+  a.surface ??= mesure(surface?.[1], 6, 2000);
+  const pieces = plat.match(/\b(\d{1,2})\s*pieces?\b/) ?? plat.match(/\b[tf]\s?(\d{1,2})\b/);
+  a.pieces ??= mesure(pieces?.[1], 1, 30) ?? (/\bstudios?\b/.test(plat) ? 1 : undefined);
+  a.type ??= typeBien(plat);
+  a.dpe ??= plat.match(/\bdpe\s*:?\s*([a-g])\b/)?.[1].toUpperCase();
+  if (/\bmeublee?\b/.test(plat)) a.meuble = !/\bnon meublee?\b/.test(plat);
 
-  if (a.prix == null) {
-    const m = base.match(/(\d[\d\s\u00a0\u202f.]{4,12})\s*€(?!\s*\/)/);
-    const p = nombre(m?.[1]);
-    if (p && p >= 10000 && p <= 50_000_000) a.prix = p;
+  const charges = new RegExp(String.raw`\bcharges?\b([^€\d]{0,55}?)` + MONTANT +
+    String.raw`(?:\s*\d[\d .]*€)?\s*(?:(?:\/|par )\s*)?(?:(mois|an(?:nee)?|trimestre)\b)?`, "g");
+  let chargeMensuelle: number | undefined;
+  for (const m of Array.from(plat.matchAll(charges))) {
+    if (/comprises|locatives|recuperables/.test(m[1])) continue;
+    const periode = m[3] || m[1];
+    const mois = /\ban(nuel|\b|nee)/.test(periode) ? 12 : /trimest/.test(periode) ? 3 : /mois|mensuel/.test(periode) ? 1 : 0;
+    const montant = mesure(m[2], 1, 36000);
+    if (mois && montant && montant / mois <= 3000) {
+      // La simulation est annuelle. Une échéance affichée peut être arrondie.
+      chargeMensuelle = montant / mois;
+      if (mois === 12) break;
+    }
   }
-  if (a.surface == null) {
-    const m = base.match(/(\d{1,4}(?:[.,]\d{1,2})?)\s*m(?:²|2|\u00b2)(?![a-z0-9])/i);
-    const s = nombre(m?.[1]);
-    if (s && s >= 6 && s <= 2000) a.surface = s;
+  a.chargesCoproMensuelles ??= chargeMensuelle;
+  a.taxeFonciere ??= mesure(plat.match(new RegExp(String.raw`taxe fonciere[^€\d]{0,30}` + MONTANT))?.[1], 50, 50000);
+  const loyer = plat.match(new RegExp(String.raw`\b(?:loyer|louee?)\b(?:mensuel|actuel|hors charges|hc|de|a|:|\s){0,30}` + MONTANT + String.raw`([^€]{0,32})`));
+  if (loyer && !/^\s*(?:(?:\/|par )?mois\s*)?(?:cc\b|charges comprises|\/an|par an)/.test(loyer[2])) {
+    a.loyerMensuel ??= mesure(loyer[1], 50, 10000);
   }
-  if (a.pieces == null) {
-    const m = plat.match(/(\d{1,2})\s*pi(?:e|è)ces?\b/) ?? plat.match(/\bt\s?(\d{1,2})\b/);
-    const p = nombre(m?.[1]);
-    if (p && p >= 1 && p <= 30) a.pieces = p;
-  }
-  if (a.chargesCoproMensuelles == null) {
-    const m = base.match(/charges?[^.\n]{0,40}?(\d[\d\s\u00a0.]{1,8})\s*€\s*(?:\/|par\s+)?\s*mois/i);
-    const c = nombre(m?.[1]);
-    if (c && c >= 5 && c <= 3000) a.chargesCoproMensuelles = c;
-  }
-  if (a.taxeFonciere == null) {
-    const m = base.match(/taxe\s+fonci[eè]re[^.\n]{0,40}?(\d[\d\s\u00a0.]{1,8})\s*€/i);
-    const t = nombre(m?.[1]);
-    if (t && t >= 50 && t <= 50000) a.taxeFonciere = t;
-  }
-  if (a.type == null) {
-    if (/\bmaison|villa|longere|fermette|mas\b/.test(plat)) a.type = "ma";
-    else if (/\bappartement|studio|duplex|loft|t\s?\d\b/.test(plat)) a.type = "ap";
-  }
-  if (a.meuble == null) a.meuble = /\bmeubl[eé]/.test(plat);
-  if (a.dpe == null) {
-    const m = base.match(/\bDPE\s*:?\s*([A-G])\b/i);
-    if (m) a.dpe = m[1].toUpperCase();
-  }
-  if (!a.villeKey) {
-    const source = `${a.titre ?? ""} ${a.villeLabel ?? ""} ${a.codePostal ?? ""} ${base.slice(0, 3000)}`;
-    const v = trouverVille(source);
+
+  const debut = texte.slice(0, 1000);
+  const cp = debut.match(/\((\d{5})\)/)?.[1] ?? debut.match(/\b(\d{5})\b(?!\s*(?:€|euros?|eur\b))/i)?.[1];
+  localiser(a, "", cp);
+  if (!a.villeLabel) {
+    const v = trouverVille(a.titre ?? "") ?? trouverVille(debut);
     if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
+    else a.villeLabel = debut.match(/\b(Paris|Lyon)\b/i)?.[1];
   }
 }
 
-/* ── Étape 0 : l'adresse elle-même ───────────────────────────────────────
-   Les portails décrivent le bien dans le chemin de l'URL :
-   « /annonce/achat/ile-de-france/paris-75/paris-11eme/appartement-3-pieces-62m2 ».
-   C'est peu, mais c'est lisible même quand la page est inaccessible. */
-
-export function lireAdresse(url: string, a: AnnonceExtraite): void {
+/** Informations présentes dans le lien, même si le serveur refuse la page. */
+export function lireAdresse(url: string, a: AnnonceExtraite) {
   let chemin: string;
-  try { chemin = decodeURIComponent(new URL(url).pathname + " " + new URL(url).search); }
+  try { chemin = decodeURIComponent(new URL(url).pathname).replace(/[/_+-]/g, " "); }
   catch { return; }
-  const plat = sansAccent(chemin).replace(/[/_+]/g, " ");
-
-  if (a.type == null) {
-    if (/\bmaison|villa|longere|fermette\b/.test(plat)) a.type = "ma";
-    else if (/\bappartement|studio|duplex|loft\b/.test(plat)) a.type = "ap";
-  }
-  if (a.pieces == null) {
-    const m = plat.match(/(\d{1,2})\s*-?\s*pieces?\b/) ?? plat.match(/\bt-?(\d{1,2})\b/);
-    const p = nombre(m?.[1]);
-    if (p && p >= 1 && p <= 30) a.pieces = p;
-  }
-  if (a.surface == null) {
-    const m = plat.match(/(\d{2,4})\s*-?\s*m2\b/);
-    const sf = nombre(m?.[1]);
-    if (sf && sf >= 6 && sf <= 2000) a.surface = sf;
-  }
-  if (a.prix == null) {
-    const m = plat.match(/(\d{5,8})\s*-?\s*(?:euros?|eur)\b/);
-    const pr = nombre(m?.[1]);
-    if (pr && pr >= 10000 && pr <= 50_000_000) a.prix = pr;
-  }
+  const plat = sansAccent(chemin);
+  a.type ??= typeBien(plat);
+  a.pieces ??= mesure((plat.match(/\b(\d{1,2})\s*pieces?\b/) ?? plat.match(/\b[tf]\s?(\d{1,2})\b/))?.[1], 1, 30);
+  a.surface ??= mesure(plat.match(/\b(\d{1,4}(?:[.,]\d+)?)\s*m[²2]/)?.[1], 6, 2000);
+  a.prix ??= mesure(plat.match(/\b(\d{5,8})\s*(?:euros?|eur|€)/)?.[1], 5000, 50_000_000);
+  localiser(a, "", plat.match(/\b(\d{5})\b(?!\s*(?:eur|€))/)?.[1]);
   if (!a.villeKey) {
-    const v = trouverVille(chemin.replace(/[/_-]/g, " "));
+    const v = trouverVille(chemin);
     if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
-  }
-  if (!a.codePostal) {
-    const m = plat.match(/\b(\d{5})\b/);
-    if (m) a.codePostal = m[1];
+    else a.villeLabel ||= chemin.match(/\b(paris|lyon)\b/i)?.[1];
   }
 }
 
-/* ── Point d'entrée ──────────────────────────────────────────────────────── */
+export function pageHorsAnnonce(titre: string) {
+  return /\b(?:a louer|location (?:appartement|maison|studio)|\d+ (?:resultats|annonces|biens|appartements|maisons)|(?:appartements|maisons|biens) a vendre|resultats de recherche|toutes les annonces|annonce (?:supprimee|expiree|indisponible|retiree)|bien vendu|access denied|captcha|just a moment|verifiez que vous etes humain)\b/.test(sansAccent(titre).replace(/\s+/g, " "));
+}
 
 export function parseAnnonce(html: string, url: string): AnnonceExtraite {
   const a: AnnonceExtraite = { url, source: portailDe(url) ?? "Annonce" };
-  lireJsonLd(html, a);
-  lireMeta(html, a);
-  lireEtatInitial(html, a);
-  lireTexte(html, a);
-  lireAdresse(url, a);
-
-  // Le code postal reste la source la plus fiable pour la commune
-  if (a.codePostal && !a.villeKey) {
-    const v = trouverVille(a.codePostal);
-    if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
+  const $ = load(html);
+  if (!html.includes("<") && pageHorsAnnonce(html.slice(0, 120))) {
+    return { ...a, titre: html.slice(0, 120) };
   }
-  if (!a.type) a.type = "ap";
+  const titre = $("title").first().text().trim();
+  const h1 = $("h1").first().text().trim();
+  if (pageHorsAnnonce(titre + " " + h1)) return { ...a, titre: titre + " " + h1 };
+  // Parcourir le texte dans l’ordre du document, sans les menus, les scripts
+  // ou les formulaires de financement. Ne pas modifier le DOM de la page.
+  const contenu = $("main").first().get(0) ?? $("body").first().get(0) ?? $.root().get(0)!;
+  const pile = contenu.children.slice().reverse();
+  let visible = "";
+  while (pile.length && visible.length < 80000) {
+    const el = pile.pop()!;
+    if (el.type === "text") visible += " " + el.data.trim();
+    else if (el.type === "tag" && !/^(?:script|style|noscript|svg|template|nav|footer|form|iframe)$/.test(el.name)
+      && !("hidden" in el.attribs)) {
+      for (let i = el.children.length - 1; i >= 0; i--) pile.push(el.children[i]);
+    }
+  }
+  if (/\b\d+\s+(?:annonces immobilières|résultats sur la carte)\b/i.test(visible.slice(0, 2000))) {
+    return { ...a, titre: "Résultats de recherche" };
+  }
+  lireSchema($, a);
+  lireMeta($, a);
+  lireEtatInitial($, a);
+  lireTexte([a.titre, titre, h1, a.description, visible].join(" "), a);
+  lireAdresse(url, a);
   return a;
 }
 
-/** Lecture d'une annonce copiée-collée par le client : seul le texte compte. */
-export function parseContenuColle(contenu: string, url: string): AnnonceExtraite {
-  const a: AnnonceExtraite = { url, source: portailDe(url) ?? "Annonce" };
-  // Un copier-coller depuis le navigateur peut contenir du HTML comme du texte
-  lireJsonLd(contenu, a);
-  lireEtatInitial(contenu, a);
-  lireTexte(contenu, a);
-  lireAdresse(url, a);
-  if (a.codePostal && !a.villeKey) {
-    const v = trouverVille(a.codePostal);
-    if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
-  }
-  if (!a.type) a.type = "ap";
-  return a;
-}
-
-/** Une annonce n'est exploitable que si l'on tient au moins le prix. */
 export function annonceExploitable(a: AnnonceExtraite): boolean {
-  return !!(a.prix && a.prix > 1000);
+  return !!(a.prix && a.prix >= 5000 && a.prix <= 50_000_000 &&
+    (a.surface || a.type || a.pieces || a.villeLabel) && !pageHorsAnnonce(a.titre ?? ""));
 }

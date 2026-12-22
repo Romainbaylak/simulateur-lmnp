@@ -94,7 +94,7 @@ export async function lireAnnonceIA(contenu: string, url: string, source: string
   if (texte.length < 80) return null;
 
   try {
-    const client = new Anthropic();
+    const client = new Anthropic({ timeout: 8500, maxRetries: 0 });
     const reponse = await client.messages.parse({
       model: MODELE,
       max_tokens: 2000,

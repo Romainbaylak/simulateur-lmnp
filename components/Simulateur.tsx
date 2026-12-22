@@ -608,7 +608,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
       setForm(prev => ({
         ...prev,
         notaire: notaire.toString(),
-        chargesCopro: chargesCopro.toString(),
+        chargesCopro: annonceLue?.chargesCoproMensuelles ? prev.chargesCopro : chargesCopro.toString(),
       }));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -626,6 +626,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   // sans attendre que l'état React soit à jour (import d'annonce).
   const handleSimuler = (formArg?: FormState) => {
     const f = formArg ?? form;
+    if (annonceLue && (!(Number(f.prix) > 0) || (!isSaisonnier && !(Number(f.loyer) > 0)))) {
+      document.getElementById(Number(f.prix) > 0 ? "loyer-bien" : "prix-bien")?.focus();
+      return;
+    }
     if (isSimBlocked()) { setShowSimLimite(true); return; }
     incrementSimDayCount();
     if (isSaisonnier) {
@@ -663,65 +667,76 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
 
   /* ── Import d'une annonce ────────────────────────────────────────────── */
 
+  // À chaque import, conserver le financement personnel, jamais les chiffres
+  // du bien précédent (notamment le loyer si la ville est hors observatoire).
+  const remplirBien = (a: AnnonceExtraite, champs: Record<string, string>, estims: Estimation[]) => {
+    const prix = a.prix ? String(Math.round(a.prix)) : "";
+    prixVientDeLAnnonce.current = prix !== form.prix && !!champs.notaire;
+    const loyer = Number(champs.loyer ?? a.loyerMensuel ?? 0);
+    setForm(prev => ({
+      ...prev,
+      type: a.type ?? "ap",
+      prix,
+      surface: String(a.surface ?? ""),
+      villeKey: a.villeKey ?? "",
+      villeLabel: a.villeLabel ?? "",
+      travaux: "0", chargesLoyer: "0",
+      mobilier: champs.mobilier ?? "0",
+      notaire: champs.notaire ?? (a.prix ? String(Math.round(a.prix * 0.075)) : ""),
+      loyer: loyer ? String(loyer) : "",
+      chargesCopro: champs.chargesCopro ?? (a.chargesCoproMensuelles ? String(Math.round(a.chargesCoproMensuelles * 12)) : ""),
+      taxeFonciere: champs.taxeFonciere ?? String(a.taxeFonciere ?? ""),
+      assurancePNO: champs.assurancePNO ?? "",
+      entretienCourant: champs.entretienCourant ?? "",
+      comptabilite: champs.comptabilite ?? "",
+    }));
+    setLoyerSlider(loyer);
+    setSliderMax(loyer ? Math.max(loyer * 2, 200) : 10000);
+    setIsSaisonnier(false);
+    setPrixNuitee("");
+    setShowResults(false);
+    setResultats(null);
+    setResultatsTriple(null);
+    setSelectedRegime(null);
+    setAnnonceLue(a);
+    setEstimations(estims);
+    setChampsEstimes(new Set(estims.map(e => e.champ)));
+    setVueSaisie("formulaire");
+  };
+
   const lancerLectureAnnonce = async (contenu?: string) => {
     const url = annonceUrl.trim();
-    if (!url) { setAnnonceErreur("Collez d'abord le lien de l'annonce."); return; }
+    if (annonceEnCours) return;
+    if (!url && !contenu) { setAnnonceErreur("Collez d’abord le lien de l’annonce."); return; }
     if (isSimBlocked()) { setShowSimLimite(true); return; }
 
     setAnnonceEnCours(true);
     setAnnonceErreur(null);
+    setAnnoncePartielle(null);
     try {
       const rep = await fetch("/api/annonce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, contenu: contenu ?? "" }),
+        signal: AbortSignal.timeout(32000),
       });
       const data = await rep.json();
-
       if (!data?.ok) {
-        setAnnonceEnCours(false);
-        setAnnonceErreur(data?.message ?? "L'annonce n'a pas pu être lue.");
-        setAnnoncePartielle((data?.partielle as AnnonceExtraite) ?? null);
-        // Le copier-coller contourne les protections anti-robot des portails
+        setAnnonceErreur(data?.message ?? "L’annonce n’a pas pu être lue.");
+        setAnnoncePartielle(data?.partielle ?? null);
         setMontrerColler(true);
         return;
       }
       setMontrerColler(false);
       setAnnonceContenu("");
-      setAnnoncePartielle(null);
-
-      // Le prix vient de l'annonce : on neutralise le recalcul automatique
-      prixVientDeLAnnonce.current = true;
-
-      const a = data.annonce as AnnonceExtraite;
-      const champs = (data.champs ?? {}) as Record<string, string>;
-      const estims = (data.estimations ?? []) as Estimation[];
-
-      setForm(prev => {
-        const suivant: FormState = { ...prev };
-        if (a.type) suivant.type = a.type;
-        if (a.prix) suivant.prix = String(Math.round(a.prix));
-        if (a.surface) suivant.surface = String(Math.round(a.surface));
-        if (a.villeKey) suivant.villeKey = a.villeKey;
-        if (a.villeLabel) suivant.villeLabel = a.villeLabel;
-        for (const [k, v] of Object.entries(champs)) {
-          if (k in suivant) (suivant as unknown as Record<string, string>)[k] = v;
-        }
-        return suivant;
-      });
-
-      setAnnonceLue(a);
-      setEstimations(estims);
-      setChampsEstimes(new Set(estims.map(e => e.champ as string)));
-
-      const loyer = parseFloat(champs.loyer ?? "") || 0;
-      if (loyer > 0) { setLoyerSlider(loyer); setSliderMax(Math.max(loyer * 2, 200)); }
-
-      setAnnonceEnCours(false);
-      setShowProfil(true);
+      remplirBien(data.annonce, data.champs, data.estimations);
+      // Sans loyer de marché, laisser le client le saisir avant tout calcul.
+      setShowProfil(Number(data.champs.loyer) > 0);
     } catch {
+      setMontrerColler(true);
+      setAnnonceErreur("La lecture a échoué. Vous pouvez coller le texte de l’annonce ci-dessous.");
+    } finally {
       setAnnonceEnCours(false);
-      setAnnonceErreur("La lecture de l'annonce a échoué. Vous pouvez saisir les informations à la main.");
     }
   };
 
@@ -733,7 +748,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   }, [champsEstimes]);
 
   /** Le client a validé sa situation : on complète le formulaire et on simule. */
-  const validerProfil = (p: ProfilInvestisseur) => {
+  const validerProfil = (p: ProfilInvestisseur, simuler: boolean) => {
     setShowProfil(false);
     const complet: FormState = {
       ...form,
@@ -746,27 +761,25 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
     };
     setForm(complet);
     setVueSaisie("formulaire");
+    if (!simuler) return;
     handleSimuler(complet);
     if (estimations.length > 0) setShowEstimees(true);
   };
 
   const repasserAuLien = () => {
     setVueSaisie("url");
+    setAnnonceUrl("");
+    setAnnonceContenu("");
+    setMontrerColler(false);
+    setAnnoncePartielle(null);
     setAnnonceErreur(null);
   };
 
-  /** Passe au formulaire en reprenant ce que l'adresse a tout de même révélé. */
   const basculerManuel = () => {
-    const p = annoncePartielle;
-    if (p) {
-      setForm(prev => ({
-        ...prev,
-        type: p.type ?? prev.type,
-        surface: p.surface ? String(Math.round(p.surface)) : prev.surface,
-        villeKey: p.villeKey ?? prev.villeKey,
-        villeLabel: p.villeLabel ?? prev.villeLabel,
-        prix: p.prix ? String(Math.round(p.prix)) : prev.prix,
-      }));
+    if (annoncePartielle) remplirBien(annoncePartielle, {}, []);
+    else if (annonceLue && (annonceUrl.trim() || annonceContenu.trim())) {
+      remplirBien({ source: "", url: "" }, {}, []);
+      setAnnonceLue(null);
     }
     setVueSaisie("formulaire");
     setAnnonceErreur(null);
@@ -1143,16 +1156,17 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 Collez le lien de l&apos;annonce
               </h2>
               <p className="text-[14px] mt-2.5 mx-auto" style={{ color: "rgba(26,22,18,0.55)", lineHeight: 1.6, maxWidth: 440 }}>
-                Nous lisons le prix, la surface et la localisation du bien, puis nous estimons les postes
-                que l&apos;annonce ne donne jamais.
+                Importez le prix, la surface et la ville depuis une annonce de vente. Vous pourrez vérifier les montants et corriger nos estimations.
               </p>
 
               <div className="mt-6 flex flex-col md:flex-row gap-2.5">
                 <input
                   type="url"
                   inputMode="url"
+                  aria-label="Lien de l’annonce"
+                  disabled={annonceEnCours}
                   value={annonceUrl}
-                  onChange={e => { setAnnonceUrl(e.target.value); setAnnonceErreur(null); }}
+                  onChange={e => { setAnnonceUrl(e.target.value); setAnnonceErreur(null); setAnnoncePartielle(null); setAnnonceContenu(""); setMontrerColler(false); }}
                   onKeyDown={e => { if (e.key === "Enter" && !annonceEnCours) lancerLectureAnnonce(); }}
                   placeholder="https://www.seloger.com/annonces/..."
                   className="flex-1 min-w-0 px-4 py-3.5 text-sm rounded-xl text-[#1A1612] placeholder-[rgba(26,22,18,0.35)] focus:outline-none focus:ring-2 focus:ring-[#C95B2A]"
@@ -1163,86 +1177,54 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                   disabled={annonceEnCours}
                   className="px-7 py-3.5 text-[15px] font-semibold rounded-xl transition-opacity hover:opacity-[0.88] whitespace-nowrap"
                   style={{ background: "#C95B2A", color: "#F5F0E8", border: "none", cursor: annonceEnCours ? "wait" : "pointer", opacity: annonceEnCours ? 0.75 : 1 }}>
-                  {annonceEnCours ? "Lecture…" : "Lancer la simulation →"}
+                  {annonceEnCours ? "Lecture…" : "Préremplir la simulation →"}
                 </button>
               </div>
 
-              {annonceEnCours && (
-                <p className="text-[12.5px] mt-3" style={{ color: "rgba(26,22,18,0.5)" }}>
-                  Lecture de l&apos;annonce en cours…
-                </p>
-              )}
+              <div aria-live="polite">
+                {annonceEnCours && <p className="text-sm mt-4">Lecture de l’annonce en cours…</p>}
+                {annonceErreur && <p role="alert" className="mt-4 text-sm text-[#8A2E20]">{annonceErreur}</p>}
+                {annoncePartielle && (
+                  <p className="text-sm mt-2 text-[#4E1F12]">
+                    Données récupérées · {[
+                      annoncePartielle.type === "ma" ? "Maison" : annoncePartielle.type === "ap" ? "Appartement" : null,
+                      annoncePartielle.prix ? annoncePartielle.prix.toLocaleString("fr-FR") + " €" : null,
+                      annoncePartielle.pieces ? annoncePartielle.pieces + (annoncePartielle.pieces === 1 ? " pièce" : " pièces") : null,
+                      annoncePartielle.surface ? annoncePartielle.surface + " m²" : null,
+                      annoncePartielle.villeLabel,
+                    ].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+              </div>
 
-              {annonceErreur && (
-                <div className="mt-4 rounded-xl p-4 md:p-5 text-left"
-                  style={{ background: "rgba(176,58,42,0.06)", border: "1px solid rgba(176,58,42,0.25)" }}>
-                  <p className="text-[13px]" style={{ color: "#8A2E20", lineHeight: 1.55 }}>{annonceErreur}</p>
-
-                  {annoncePartielle && (
-                    <p className="text-[12.5px] mt-2" style={{ color: "rgba(26,22,18,0.6)", lineHeight: 1.5 }}>
-                      Le lien nous a tout de même appris :{" "}
-                      <strong style={{ color: "#1A1612" }}>{[
-                        annoncePartielle.type === "ma" ? "maison" : "appartement",
-                        annoncePartielle.pieces ? `${annoncePartielle.pieces} pièces` : null,
-                        annoncePartielle.surface ? `${annoncePartielle.surface} m²` : null,
-                        annoncePartielle.villeLabel || null,
-                      ].filter(Boolean).join(" · ")}</strong>. Ces champs seront déjà remplis.
-                    </p>
-                  )}
-
-                  {/* Solution 1 — le copier-coller, qui marche sur tous les sites */}
-                  {montrerColler && (
-                    <div className="mt-4 rounded-xl p-4" style={{ background: "#F5F0E8", border: "1px solid rgba(26,22,18,0.12)" }}>
-                      <div className="flex items-baseline gap-2 mb-1.5">
-                        <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold"
-                          style={{ background: "#1A7A52", color: "#F5F0E8" }}>1</span>
-                        <span className="text-[13.5px] font-bold" style={{ color: "#1A1612" }}>
-                          Collez le contenu de l&apos;annonce
-                        </span>
-                      </div>
-                      <p className="text-[12.5px] mb-2.5 pl-7" style={{ color: "rgba(26,22,18,0.6)", lineHeight: 1.55 }}>
-                        Sur la page de l&apos;annonce, sélectionnez tout ({isMobile ? "appui long puis « Tout sélectionner »" : "Ctrl+A"}),
-                        copiez ({isMobile ? "« Copier »" : "Ctrl+C"}), puis collez ici. Le site ne peut pas s&apos;y opposer.
-                      </p>
-                      <textarea
-                        value={annonceContenu}
-                        onChange={e => setAnnonceContenu(e.target.value)}
-                        rows={4}
-                        placeholder="Collez ici le contenu de la page de l'annonce…"
-                        className="w-full px-3 py-2.5 text-[13px] rounded-lg resize-y focus:outline-none focus:ring-1 focus:ring-[#C95B2A]"
-                        style={{ background: "#FDFBF7", border: "0.5px solid rgba(26,22,18,0.15)", color: "#1A1612" }}
-                      />
-                      <button
-                        onClick={() => lancerLectureAnnonce(annonceContenu)}
-                        disabled={annonceEnCours || annonceContenu.trim().length < 120}
-                        className="mt-2.5 w-full md:w-auto px-6 py-2.5 rounded-lg text-[13.5px] font-bold transition-opacity hover:opacity-[0.88]"
-                        style={{
-                          background: annonceContenu.trim().length < 120 ? "rgba(26,122,82,0.3)" : "#1A7A52",
-                          color: "#F5F0E8", border: "none",
-                          cursor: annonceContenu.trim().length < 120 ? "not-allowed" : "pointer",
-                        }}>
-                        {annonceEnCours ? "Lecture…" : "Lire le contenu collé →"}
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Solution 2 — la saisie manuelle */}
-                  <div className="mt-3 flex items-baseline gap-2">
-                    <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold"
-                      style={{ background: "rgba(26,22,18,0.12)", color: "rgba(26,22,18,0.6)" }}>2</span>
-                    <button onClick={basculerManuel}
-                      className="text-[13px] font-bold underline text-left"
-                      style={{ color: "#B03A2A", background: "none", border: "none", cursor: "pointer", padding: 0 }}>
-                      Rentrer les informations manuellement →
-                    </button>
-                  </div>
-                </div>
-              )}
+              <button type="button" className="mt-4 text-sm font-medium underline underline-offset-4 text-[#803B20]"
+                disabled={annonceEnCours} aria-expanded={montrerColler} aria-controls="texte-annonce"
+                onClick={() => setMontrerColler(!montrerColler)}>
+                {montrerColler ? "Masquer la saisie par texte" : "Ou coller le texte de l’annonce"}
+              </button>
+              <div id="texte-annonce" hidden={!montrerColler} className="mt-4 rounded-xl p-4 text-left bg-[#F5F0E8]">
+                <label htmlFor="extrait-annonce" className="block text-sm font-semibold text-[#4E1F12]">
+                  Copiez le prix, la surface, la ville et la description du bien.
+                </label>
+                <p className="text-xs mt-1 mb-3 text-[#675950]">Un court extrait suffit. Évitez les coordonnées du vendeur.</p>
+                <textarea id="extrait-annonce" rows={4} maxLength={100000}
+                  disabled={annonceEnCours} value={annonceContenu}
+                  onChange={e => { setAnnonceContenu(e.target.value); setAnnoncePartielle(null); setAnnonceErreur(null); }}
+                  placeholder="Ex. Appartement T2 à Nantes, 42 m², 189 000 €, charges de 85 €/mois"
+                  className="w-full px-3 py-2.5 text-sm rounded-lg resize-y focus:outline-none focus:ring-1 focus:ring-[#C95B2A]"
+                  style={{ background: "#FDFBF7", border: "0.5px solid rgba(26,22,18,0.15)", color: "#1A1612" }}
+                />
+                <button type="button" onClick={() => lancerLectureAnnonce(annonceContenu)}
+                  disabled={annonceEnCours || !annonceContenu.trim()}
+                  className="mt-2 w-full md:w-auto px-6 py-3 rounded-lg text-sm font-semibold bg-[#1A704D] text-white disabled:opacity-50">
+                  Préremplir avec ce texte →
+                </button>
+              </div>
 
               {/* Portails reconnus */}
               <div className="mt-6 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5">
                 <span className="text-[11px] uppercase tracking-[0.12em] font-medium" style={{ color: "rgba(26,22,18,0.35)" }}>
-                  Sites reconnus
+                  Exemples de sites
                 </span>
                 {["SeLoger", "Leboncoin", "Bien'ici", "Jinka", "Gens de Confiance", "PAP", "Logic-Immo"].map(n => (
                   <span key={n} className="text-[11.5px] px-2.5 py-1 rounded-full"
@@ -1254,13 +1236,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
 
               {/* Repli manuel */}
               <div className="mt-7 pt-6" style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)" }}>
-                <button onClick={() => { setVueSaisie("formulaire"); setAnnonceErreur(null); }}
+                <button onClick={basculerManuel} disabled={annonceEnCours}
                   className="text-[14px] font-semibold px-6 py-3 rounded-xl transition-opacity hover:opacity-[0.88]"
                   style={{ background: "#F5F0E8", color: "#1A1612", border: "1px solid rgba(26,22,18,0.18)", cursor: "pointer" }}>
-                  Rentrer les informations manuellement
+                  {annoncePartielle ? "Compléter les données récupérées" : "Remplir le formulaire manuellement"}
                 </button>
                 <p className="text-[12px] mt-2.5" style={{ color: "rgba(26,22,18,0.42)" }}>
-                  Pas d&apos;annonce sous la main ? Remplissez le formulaire vous-même.
+                  Certains sites limitent la lecture automatique. Dans ce cas, collez le texte de l’annonce.
                 </p>
               </div>
             </div>
@@ -1277,10 +1259,15 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 <span className="flex-shrink-0 text-[13px] mt-0.5" style={{ color: "#1A7A52" }}>✓</span>
                 <div className="min-w-0">
                   <div className="text-[12px] font-bold" style={{ color: "#1A7A52" }}>
-                    Annonce importée{annonceLue.source ? ` depuis ${annonceLue.source}` : ""}
+                    {annonceLue.source === "Texte collé" ? "Annonce importée depuis le texte" : "Annonce importée · " + annonceLue.source}
                   </div>
                   <div className="text-[12.5px] mt-0.5 truncate" style={{ color: "rgba(26,22,18,0.6)", maxWidth: 420 }}>
-                    {annonceLue.titre || annonceLue.url}
+                    {[
+                      annonceLue.type === "ma" ? "Maison" : annonceLue.type === "ap" ? "Appartement" : null,
+                      annonceLue.pieces && annonceLue.pieces + (annonceLue.pieces === 1 ? " pièce" : " pièces"),
+                      annonceLue.surface && annonceLue.surface + " m²",
+                      annonceLue.villeLabel, annonceLue.codePostal,
+                    ].filter(Boolean).join(" · ") || annonceLue.titre || annonceLue.url}
                   </div>
                 </div>
               </div>
@@ -1296,6 +1283,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
             </button>
           </div>
 
+          {annonceLue && (!Number(form.prix) || (!isSaisonnier && !Number(form.loyer))) && (
+            <p role="status" className="mb-4 text-sm font-medium text-[#8A2E20]">
+              {!Number(form.prix) ? "Complétez le prix d’achat" : "Indiquez le loyer mensuel hors charges"} pour lancer la simulation.
+            </p>
+          )}
+
           {/* Légende des montants estimés */}
           {champsEstimes.size > 0 && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-3 mb-6"
@@ -1303,7 +1296,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
               <span className="inline-block w-4 h-4 rounded flex-shrink-0"
                 style={{ background: "rgba(42,92,138,0.12)", border: "1.5px solid #2A5C8A" }} />
               <p className="text-[12.5px] flex-1 min-w-0" style={{ color: "rgba(26,22,18,0.75)", lineHeight: 1.55 }}>
-                Les champs encadrés en bleu ne figuraient pas dans l&apos;annonce : ce sont nos estimations.
+                Les champs encadrés en bleu sont des estimations.
                 Remplacez-les par vos chiffres dès que vous les avez.
               </p>
               {estimations.length > 0 && (
@@ -1344,7 +1337,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col">
                   <label className={LABEL} style={{ minHeight: "2.5em", display: "block" }}>Prix d&apos;achat (€)</label>
-                  <input type="number" value={form.prix}
+                  <input id="prix-bien" type="number" value={form.prix}
                     onChange={e => updateField("prix", e.target.value)}
                     onBlur={() => handleBlur("prix")}
                     placeholder="250 000" className={INPUT} style={styleChamp("prix")} />
@@ -1533,7 +1526,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 <div className="grid grid-cols-2 gap-3">
                   <div className="flex flex-col">
                     <label className={LABEL} style={{ minHeight: "2.5em" }}>Loyer HC / mois (€)</label>
-                    <input type="number" value={form.loyer}
+                    <input id="loyer-bien" type="number" value={form.loyer}
                       onChange={e => {
                         updateField("loyer", e.target.value);
                         setLoyerSlider(parseFloat(e.target.value) || 0);
@@ -3570,6 +3563,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
             titre: annonceLue.titre,
             prix: annonceLue.prix,
             surface: annonceLue.surface,
+            loyer: form.loyer,
+            loyerEstime: champsEstimes.has("loyer"),
             ville: annonceLue.villeLabel,
             source: annonceLue.source,
           } : undefined}
