@@ -731,7 +731,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
       setAnnonceContenu("");
       remplirBien(data.annonce, data.champs, data.estimations);
       // Sans loyer de marché, laisser le client le saisir avant tout calcul.
-      setShowProfil(Number(data.champs.loyer) > 0);
+      setShowProfil(!data.annonce.sourceWeb && Number(data.champs.loyer) > 0);
     } catch {
       setMontrerColler(true);
       setAnnonceErreur("La lecture a échoué. Vous pouvez coller le texte de l’annonce ci-dessous.");
@@ -1181,8 +1181,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 </button>
               </div>
 
+              <p className="mt-3 text-xs text-[#675950]">
+                Si la lecture échoue, OpenAI peut rechercher la fiche à partir de son lien public.{" "}
+                <Link href="/legal#confidentialite" className="underline">Confidentialité</Link>
+              </p>
               <div aria-live="polite">
-                {annonceEnCours && <p className="text-sm mt-4">Lecture de l’annonce en cours…</p>}
+                {annonceEnCours && <p className="text-sm mt-4">Lecture de l’annonce en cours… Cela peut prendre quelques secondes.</p>}
                 {annonceErreur && <p role="alert" className="mt-4 text-sm text-[#8A2E20]">{annonceErreur}</p>}
                 {annoncePartielle && (
                   <p className="text-sm mt-2 text-[#4E1F12]">
@@ -1282,6 +1286,15 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
               {annonceLue ? "Importer une autre annonce" : "Entrer le lien de l'annonce"}
             </button>
           </div>
+
+          {annonceLue?.sourceWeb && (
+            <p role="status" className="mb-4 rounded-lg bg-[#F5F0E8] p-4 text-sm text-[#4E1F12]">
+              Données retrouvées par recherche web avec OpenAI. Vérifiez le prix et la surface sur{" "}
+              <a className="font-semibold underline" target="_blank" rel="noopener noreferrer" href={annonceLue.sourceWeb}>
+                l’annonce {annonceLue.source}
+              </a> avant de simuler.
+            </p>
+          )}
 
           {annonceLue && (!Number(form.prix) || (!isSaisonnier && !Number(form.loyer))) && (
             <p role="status" className="mb-4 text-sm font-medium text-[#8A2E20]">

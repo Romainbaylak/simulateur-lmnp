@@ -4,6 +4,7 @@ import {
 } from "@/lib/parseAnnonce";
 import { completerAnnonce, type AnnonceExtraite } from "@/lib/estimations";
 import { lireAnnonceIA } from "@/lib/lireAnnonceIA";
+import { fichePublique, rechercherAnnonce, type Recherche } from "@/lib/rechercheAnnonce";
 import { telechargerAnnonce } from "@/lib/telechargerAnnonce";
 
 export const runtime = "nodejs";
@@ -15,6 +16,8 @@ function invalide(message: string) {
 }
 
 export async function POST(req: NextRequest) {
+  const debut = Date.now();
+  let recherche: Recherche["etat"] | undefined;
   let saisie: string, contenu: string;
   try {
     const body = await req.json();
@@ -34,7 +37,7 @@ export async function POST(req: NextRequest) {
   function echec(motif: string, message: string) {
     lireAdresse(url, annonce);
     const partielle = annonce.prix || annonce.villeLabel || annonce.surface || annonce.pieces || annonce.type ? annonce : null;
-    return NextResponse.json({ ok: false, motif, portail, message, partielle });
+    return NextResponse.json({ ok: false, motif, portail, message, partielle, recherche });
   }
 
   if (contenu) {
@@ -65,6 +68,21 @@ export async function POST(req: NextRequest) {
           lecture = rendu;
           via = "service";
         }
+      }
+    }
+    if (peutReessayer && !annonceExploitable(annonce) && fichePublique(url)) {
+      const ip = req.headers.get("x-vercel-forwarded-for") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "local";
+      const resultat = await rechercherAnnonce(url, annonce, ip, Math.min(19000, 27500 - (Date.now() - debut)));
+      recherche = resultat.etat;
+      if (resultat.annonce) {
+        annonce = resultat.annonce;
+        return NextResponse.json({ ok: true, portail, via: "openai-web", recherche, annonce, ...completerAnnonce(annonce) });
+      }
+      // Aucune donnée proposée par une IA sans preuve ne passe au formulaire.
+      if (recherche !== "configuration") {
+        return echec("verification", recherche === "limite"
+          ? "La limite de recherches automatiques est atteinte. Collez le texte de la fiche pour continuer."
+          : "Impossible de confirmer le prix et la surface de cette annonce. Copiez les détails du bien ci-dessous.");
       }
     }
     if (!lecture.ok) {

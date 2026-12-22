@@ -1,0 +1,71 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fichePublique, verifierRecherche, rechercherAnnonce } from "../lib/rechercheAnnonce";
+
+const url = "https://www.pap.fr/annonces/appartement-paris-12e-75012-r465203256";
+const annonce = { url, source: "PAP" };
+const fiche = { prix: 548000, surface: 63, ville: "Paris 12e", codePostal: "75012",
+  extrait: "Appartement 3 pièces 63 m² Paris 12e (75012) 548 000 €" };
+const resultat = (lien = url, donnees = fiche) => ({
+  status: "completed", output: [
+    { type: "web_search_call", status: "completed" },
+    { type: "message", content: [{ type: "output_text", text: JSON.stringify(donnees) + "\n[Source](" + url + ")",
+      annotations: lien ? [{ type: "url_citation", url: lien }] : [] }] },
+  ],
+});
+
+test("Lien public sans identifiants de partage ni paramètres de redirection", () => {
+  for (const lien of [url, "https://www.seloger.com/annonce/achat/paris-75/paris-75000/26VW7C9R32V4",
+    "https://www.seloger.com/annonces/achat/appartement/nantes-44/123456789.htm",
+    "https://www.leboncoin.fr/ad/ventes_immobilieres/3333975396"]) {
+    const cible = fichePublique(lien + "?token=secret#contact");
+    assert.ok(cible);
+    assert.ok(!cible.url.includes("secret"));
+    assert.equal(fichePublique(cible.url)?.url, cible.url);
+  }
+  for (const lien of ["https://www.pap.fr/annonce/vente-appartements-paris-75-g439",
+    "https://www.seloger.com/recherche/paris-75000", "https://www.leboncoin.fr/ad/locations/3333975396",
+    "https://exemple.fr/123456", "http://127.0.0.1"]) assert.equal(fichePublique(lien), null);
+});
+
+test("La citation de la fiche exacte et les montants concordent", () => {
+  const rep = verifierRecherche(resultat(url + "?utm_source=test"), url, annonce);
+  assert.equal(rep.etat, "confirmee");
+  assert.equal(rep.annonce?.villeKey, "paris-12");
+  assert.equal(rep.annonce?.prix, 548000);
+  assert.equal(rep.annonce?.pieces, 3);
+  assert.ok(rep.annonce?.sourceWeb);
+});
+
+test("Le texte du modèle seul, les annonces voisines et les réponses tronquées sont refusés", () => {
+  for (const r of [resultat(""), resultat(url + "1"), resultat("https://www.pap.fr/"),
+    { ...resultat(), status: "incomplete" }, { ...resultat(), output: resultat().output.slice(1) },
+    resultat(url, { ...fiche, prix: 560000 }), resultat(url, { ...fiche, surface: 62 }),
+    resultat(url, { ...fiche, ville: "Lille", codePostal: "59000", extrait: "Appartement Lille 59000 63 m² 548 000 €" }),
+    resultat(url, { ...fiche, extrait: "Appartement Paris 12e 75012 63 m²" }),
+  ]) assert.equal(verifierRecherche(r, url, annonce).annonce, undefined);
+  assert.equal(verifierRecherche(resultat(), url, { ...annonce, prix: 321000 }).etat, "contradiction");
+});
+
+test("Une seule requête payante pour les doublons, cache et quota avant envoi", async t => {
+  const env = { ...process.env };
+  t.after(() => { process.env = env; });
+  process.env.OPENAI_API_KEY = "test-fictif";
+  process.env.ANNONCE_IA_LIMITE_JOUR = "1";
+  const requetes: RequestInit[] = [];
+  t.mock.method(globalThis, "fetch", async (_u: string, opts: RequestInit) => {
+    requetes.push(opts);
+    return Response.json(resultat());
+  });
+  const recherche = (lien: string) => rechercherAnnonce(lien, annonce, "test", 8000);
+  const reponses = await Promise.all([recherche(url), recherche(url + "?tracking=secret")]);
+  assert.ok(reponses.every(r => r.etat === "confirmee"));
+  assert.equal((await recherche(url)).etat, "confirmee");
+  assert.equal((await recherche(url + "1")).etat, "limite");
+  assert.equal(requetes.length, 1);
+  const body = JSON.parse(String(requetes[0].body));
+  assert.equal(body.store, false);
+  assert.equal(body.max_tool_calls, 2);
+  assert.deepEqual(body.tools[0].filters.allowed_domains, ["pap.fr"]);
+  assert.ok(!body.input.includes("secret"));
+});

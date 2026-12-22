@@ -23,6 +23,7 @@ export interface Estimation {
 /** Données extraites d'une annonce (tout est optionnel : une annonce est incomplète par nature). */
 export interface AnnonceExtraite {
   url: string;
+  sourceWeb?: string;
   source: string;              // "SeLoger", "Leboncoin"…
   titre?: string;
   type?: "ap" | "ma";

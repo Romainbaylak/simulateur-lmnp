@@ -121,6 +121,11 @@ export default function LegalPage() {
           "Si tu es connecté et abonné, tes simulations peuvent être sauvegardées",
         ]} />
 
+        <SubTitle>Comment fonctionne l’import d’une annonce ?</SubTitle>
+        <P>Si la lecture directe échoue, le lien public d’une fiche reconnue peut être envoyé à OpenAI
+          sans les paramètres de suivi pour rechercher ce bien. Tes données de financement et ton profil
+          ne sont pas transmis à cette recherche. Les résultats restent en cache jusqu’à 15 minutes.
+          Des compteurs temporaires limitent les recherches par adresse IP et par jour.</P>
         <SubTitle>Pourquoi collectons-nous ces données ?</SubTitle>
         <UL items={[
           "Email → gérer ton compte et envoyer les confirmations",
@@ -147,6 +152,7 @@ export default function LegalPage() {
           "Stripe (paiements) — stripe.com",
           "Supabase (base de données) — supabase.com",
           "Vercel (hébergement) — vercel.com",
+          "OpenAI (recherche web des annonces) — openai.com",
         ]} />
 
         <SubTitle>Autorité de contrôle</SubTitle>
