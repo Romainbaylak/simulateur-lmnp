@@ -69,3 +69,19 @@ test("Une seule requête payante pour les doublons, cache et quota avant envoi",
   assert.deepEqual(body.tools[0].filters.allowed_domains, ["pap.fr"]);
   assert.ok(!body.input.includes("secret"));
 });
+
+test("Charges et taxe uniquement avec un extrait explicite, loyer seulement hors charges", () => {
+  const pour = (frais: string) => {
+    const rep = resultat();
+    rep.output[1].content![0].text = JSON.stringify({ ...fiche, frais });
+    return verifierRecherche(rep, url, annonce).annonce!;
+  };
+  const pap = pour("Charges mensuelles 250€ Taxe foncière 1317€");
+  assert.equal(pap.chargesCoproMensuelles, 250);
+  assert.equal(pap.taxeFonciere, 1317);
+  assert.equal(pour("Charges de copropriété 1 368 €/an").chargesCoproMensuelles, 114);
+  assert.equal(pour("Charges de copropriété 950 €").chargesCoproMensuelles, undefined);
+  assert.equal(pour("Estimation des charges annuelles 1050 €").chargesCoproMensuelles, undefined);
+  assert.equal(pour("Loyer mensuel 790 € hors charges").loyerMensuel, 790);
+  assert.equal(pour("Loyer mensuel 790 € charges comprises").loyerMensuel, undefined);
+});
