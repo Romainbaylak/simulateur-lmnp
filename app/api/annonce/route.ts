@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseAnnonce, parseContenuColle, portailDe, urlValide, annonceExploitable, lireAdresse } from "@/lib/parseAnnonce";
 import { completerAnnonce, type AnnonceExtraite } from "@/lib/estimations";
+import { lireAnnonceIA, lectureIADisponible } from "@/lib/lireAnnonceIA";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -120,13 +121,17 @@ export async function POST(req: NextRequest) {
 
   /* ── Voie 1 : le client a collé lui-même le contenu de l'annonce ──────── */
   if (contenuColle.length > 120) {
-    const annonce = parseContenuColle(contenuColle, url);
+    // Un contenu collé n'a plus aucune structure : c'est le cas où un modèle
+    // lit nettement mieux que des motifs. Repli sur les motifs s'il n'est pas
+    // configuré, ou s'il n'aboutit pas.
+    const parIA = await lireAnnonceIA(contenuColle, url, portail ?? "Annonce");
+    const annonce = parIA ?? parseContenuColle(contenuColle, url);
     if (!annonceExploitable(annonce)) {
       return echec(url, portail, "colle-illisible",
         "Le texte collé ne contient pas de prix identifiable. Vérifiez d'avoir bien copié toute la page de l'annonce.");
     }
     const { champs, estimations } = completerAnnonce(annonce);
-    return NextResponse.json({ ok: true, portail, via: "colle", annonce, champs, estimations });
+    return NextResponse.json({ ok: true, portail, via: parIA ? "colle-ia" : "colle", annonce, champs, estimations });
   }
 
   /* ── Voie 2 : lecture directe, puis service de rendu si elle est refusée ─ */
@@ -154,7 +159,14 @@ export async function POST(req: NextRequest) {
     return echec(url, portail, lecture.motif, messages[lecture.motif], lecture.statut);
   }
 
-  const annonce = parseAnnonce(lecture.html, url);
+  // Les motifs d'abord : sur un portail connu ils sont gratuits et sûrs.
+  // Le modèle prend le relais quand ils ne trouvent pas le prix.
+  let annonce = parseAnnonce(lecture.html, url);
+  let viaIA = false;
+  if (!annonceExploitable(annonce) && lectureIADisponible()) {
+    const parIA = await lireAnnonceIA(lecture.html, url, portail ?? "Annonce");
+    if (parIA) { annonce = parIA; viaIA = true; }
+  }
 
   if (!annonceExploitable(annonce)) {
     return echec(url, portail, "illisible",
@@ -162,5 +174,5 @@ export async function POST(req: NextRequest) {
   }
 
   const { champs, estimations } = completerAnnonce(annonce);
-  return NextResponse.json({ ok: true, portail, via: lecture.via, annonce, champs, estimations });
+  return NextResponse.json({ ok: true, portail, via: viaIA ? `${lecture.via}-ia` : lecture.via, annonce, champs, estimations });
 }
