@@ -4,7 +4,7 @@ import { lireAdresse, normaliserLien, pageHorsAnnonce, parseAnnonce, portailDe, 
 
 type Etat = "confirmee" | "sans_source" | "incomplete" | "contradiction" | "limite" |
   "indisponible" | "auth" | "quota" | "service" | "delai" | "configuration" | "requete";
-export type Recherche = { etat: Etat; annonce?: AnnonceExtraite };
+export type Recherche = { mesure?: { modele: string; entree: number; sortie: number; recherches: number }; etat: Etat; annonce?: AnnonceExtraite };
 type Sortie = {
   type: string;
   status?: string;
@@ -95,7 +95,7 @@ Sinon, première ligne uniquement un objet JSON compact sans balise Markdown ave
 Pour frais, lis aussi la description et les détails de copropriété du bien. Copie mot à mot les courtes mentions des charges de copropriété avec leur périodicité, de la taxe foncière annuelle et du loyer actuel mensuel hors charges, si elles existent. N'inclus ni mensualité de crédit, ni estimation, ni frais d'agence. Aucun calcul. Ne complète jamais une information manquante. Pas de coordonnées. Ne déduis aucun chiffre de l'URL.
 Seconde ligne : cite obligatoirement la fiche originale exacte avec une citation web cliquable. Aucune autre source.`;
 
-export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle: string, delai: number): Promise<Recherche> {
+export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle: string, delai: number, essai = false): Promise<Recherche> {
   const cible = fichePublique(url);
   if (!cible) return { etat: "indisponible" };
   const signal = AbortSignal.timeout(delai);
@@ -104,7 +104,7 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
       method: "POST", cache: "no-store", signal, redirect: "error",
       headers: { Authorization: "Bearer " + cle, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-5.4-mini", store: false, instructions: consigne, input: cible.url,
+        model: essai ? "gpt-5.4-nano" : "gpt-5.4-mini", store: false, instructions: consigne, input: cible.url,
         reasoning: { effort: "low" }, max_output_tokens: 1200, max_tool_calls: 2,
         tools: [{ type: "web_search", search_context_size: "low", filters: { allowed_domains: [cible.domaine] } }],
         tool_choice: "required",
@@ -116,7 +116,14 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
       if (rep.status === 429) return { etat: "quota" };
       return { etat: rep.status === 400 || rep.status === 404 ? "requete" : "service" };
     }
-    return verifierRecherche(await rep.json(), url, connue);
+    const reponse = await rep.json();
+    const verifiee = verifierRecherche(reponse, url, connue);
+    if (essai) verifiee.mesure = {
+      modele: reponse.model, entree: reponse.usage?.input_tokens, sortie: reponse.usage?.output_tokens,
+      recherches: reponse.output?.filter((item: Sortie & { action?: { type: string } }) =>
+        item.type === "web_search_call" && item.action?.type === "search").length,
+    };
+    return verifiee;
   } catch { return { etat: signal.aborted ? "delai" : "service" }; }
 }
 
@@ -140,27 +147,28 @@ async function reserver(ip: string) {
   return true;
 }
 
-export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, ip: string, delai: number): Promise<Recherche> {
+export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, ip: string, delai: number, essai = false): Promise<Recherche> {
   const cible = fichePublique(url);
   if (!cible || delai < 3000) return { etat: "indisponible" };
   const cle = process.env.OPENAI_API_KEY?.trim();
   if (!cle) return { etat: "configuration" };
-  const attente = enCours.get(cible.url);
+  const identifiant = (essai ? "nano:" : "") + cible.url;
+  const attente = enCours.get(identifiant);
   if (attente) return attente;
   const appel = async (): Promise<Recherche> => {
-    const cache = getCache({ namespace: "annonces-web-v2" });
+    const cache = getCache({ namespace: essai ? "annonces-essai-nano" : "annonces-web-v2" });
     const existant = await cache.get(cible.url) as Recherche | null;
     if (existant) return existant;
     const reservation = file.then(() => reserver(ip));
     file = reservation.then(() => {}, () => {});
     if (!await reservation) return { etat: "limite" };
-    const resultat = await interrogerOpenAI(url, connue, cle, delai);
+    const resultat = await interrogerOpenAI(url, connue, cle, delai, essai);
     if (["confirmee", "sans_source", "contradiction", "incomplete"].includes(resultat.etat)) {
       await cache.set(cible.url, resultat, { ttl: resultat.annonce ? 900 : 300, name: "fiche-annonce" });
     }
     return resultat;
   };
-  const promesse = appel().catch((): Recherche => ({ etat: "service" })).finally(() => enCours.delete(cible.url));
-  enCours.set(cible.url, promesse);
+  const promesse = appel().catch((): Recherche => ({ etat: "service" })).finally(() => enCours.delete(identifiant));
+  enCours.set(identifiant, promesse);
   return promesse;
 }

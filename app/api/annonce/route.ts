@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   parseAnnonce, portailDe, normaliserLien, annonceExploitable, lireAdresse, pageHorsAnnonce,
@@ -6,6 +7,22 @@ import { completerAnnonce, type AnnonceExtraite } from "@/lib/estimations";
 import { lireAnnonceIA } from "@/lib/lireAnnonceIA";
 import { fichePublique, rechercherAnnonce, type Recherche } from "@/lib/rechercheAnnonce";
 import { telechargerAnnonce } from "@/lib/telechargerAnnonce";
+
+// Comparaison ponctuelle réservée aux six fiches du test qui nécessitent
+// la recherche web. Le profil de recherche des visiteurs reste inchangé.
+function essaiNano(req: NextRequest, url: string) {
+  const essai = req.headers.get("x-essai-annonce");
+  if (!essai || Date.now() >= 1797963107437) return false;
+  const empreinte = createHash("sha256").update(essai + "|" + url).digest("hex");
+  return [
+    "1c4fa91176735edb09d162f3e99952a7b93bc749f5864e626133b181151f8d2a",
+    "1ad33b1d1be253083e084b14c48a425736ba7b627cfafc8ee1cd22af4d19e61e",
+    "abea2ae2e9af3e6386c64e401311e2d62fbf4eb9e54f6e517d3c087a4b9cad4c",
+    "f6949edf78a0b0a1094d7cab07a1cd2adad9a7231b4edaf8b0f39402cfeec78e",
+    "b9fa91cb8b76d8cfe6533311d778ab2335f85544d1e580ffe153287cecade4c9",
+    "3304cd5707fbc7f78c55369e38eb8da5bfa3cf78bc50da908591cecea3bac20e",
+  ].includes(empreinte);
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -72,7 +89,12 @@ export async function POST(req: NextRequest) {
     }
     if (peutReessayer && !annonceExploitable(annonce) && fichePublique(url)) {
       const ip = req.headers.get("x-vercel-forwarded-for") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "local";
-      const resultat = await rechercherAnnonce(url, annonce, ip, Math.min(19000, 27500 - (Date.now() - debut)));
+      const essai = essaiNano(req, url);
+      const resultat = await rechercherAnnonce(url, annonce, ip, Math.min(19000, 27500 - (Date.now() - debut)), essai);
+      if (essai) {
+        const a = resultat.annonce;
+        return NextResponse.json({ ...resultat, ok: !!a, via: "essai-nano", ...(a && completerAnnonce(a)) });
+      }
       recherche = resultat.etat;
       if (resultat.annonce) {
         annonce = resultat.annonce;
