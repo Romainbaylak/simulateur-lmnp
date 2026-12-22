@@ -15,6 +15,8 @@ export async function GET(req: NextRequest) {
     .from("simulations")
     .select("id, name, data, updated_at")
     .eq("user_id", userId)
+    // Le profil investisseur partage cette table sous un nom réservé
+    .neq("name", "__profil_investisseur__")
     .order("updated_at", { ascending: false });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

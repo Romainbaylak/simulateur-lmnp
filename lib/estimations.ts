@@ -1,0 +1,173 @@
+// Estimation des postes absents d'une annonce immobilière.
+//
+// Une annonce donne presque toujours le prix, la surface et la localisation,
+// rarement la taxe foncière, les charges de copropriété ou le loyer de marché.
+// Ces postes ont pourtant forcément un coût : on les estime ici, et chaque
+// valeur estimée est signalée pour être affichée distinctement côté client.
+
+import { loyersData } from "@/data/loyers";
+
+export type ChampEstimable =
+  | "prix" | "surface" | "loyer" | "notaire" | "chargesCopro" | "taxeFonciere"
+  | "mobilier" | "travaux" | "assurancePNO" | "gestionLocativePct"
+  | "entretienCourant" | "comptabilite";
+
+export interface Estimation {
+  champ: ChampEstimable;
+  libelle: string;        // intitulé lisible du poste
+  valeur: string;         // valeur injectée dans le formulaire
+  affichage: string;      // valeur formatée pour le récapitulatif
+  methode: string;        // d'où vient l'estimation
+}
+
+/** Données extraites d'une annonce (tout est optionnel : une annonce est incomplète par nature). */
+export interface AnnonceExtraite {
+  url: string;
+  source: string;              // "SeLoger", "Leboncoin"…
+  titre?: string;
+  type?: "ap" | "ma";
+  prix?: number;
+  surface?: number;
+  pieces?: number;
+  villeKey?: string;
+  villeLabel?: string;
+  codePostal?: string;
+  chargesCoproMensuelles?: number;
+  taxeFonciere?: number;
+  loyerMensuel?: number;
+  meuble?: boolean;
+  dpe?: string;
+  description?: string;
+}
+
+/* ── Taxe foncière : ordre de grandeur en €/m² habitable et par an ──────────
+   Les taux communaux varient fortement d'une ville à l'autre. Ces valeurs sont
+   des ordres de grandeur destinés à ne pas laisser le poste à zéro ; elles sont
+   toujours présentées comme estimées et à confirmer sur l'avis d'imposition. */
+const TF_PAR_M2: Record<string, number> = {
+  "paris": 11, "boulogne-billancourt": 13, "neuilly-sur-seine": 12, "versailles": 14,
+  "courbevoie": 14, "levallois-perret": 13, "issy-les-moulineaux": 14, "montreuil": 20,
+  "saint-denis": 22, "argenteuil": 22, "nanterre": 19, "creteil": 20, "vitry-sur-seine": 21,
+  "lyon": 17, "villeurbanne": 17, "marseille": 20, "toulouse": 19, "nice": 17,
+  "nantes": 20, "montpellier": 25, "strasbourg": 19, "bordeaux": 20, "lille": 22,
+  "rennes": 19, "reims": 22, "saint-etienne": 22, "le-havre": 24, "toulon": 19,
+  "grenoble": 22, "dijon": 21, "angers": 20, "nimes": 26, "clermont-ferrand": 20,
+  "aix-en-provence": 17, "brest": 19, "le-mans": 23, "tours": 20, "amiens": 25,
+  "limoges": 21, "annecy": 15, "perpignan": 24, "besancon": 21, "metz": 20,
+  "orleans": 20, "rouen": 23, "mulhouse": 26, "caen": 21, "nancy": 23,
+  "roubaix": 24, "tourcoing": 23, "avignon": 24, "poitiers": 21, "la-rochelle": 19,
+  "bayonne": 19, "biarritz": 16, "cannes": 16, "antibes": 17, "pau": 21,
+  "chambery": 19, "valence": 22, "troyes": 23, "lorient": 21, "quimper": 20,
+  "saint-malo": 18, "vannes": 19, "colmar": 19, "laval": 21, "niort": 21,
+  "la-roche-sur-yon": 20, "bourges": 22, "chartres": 21, "beauvais": 23,
+  "calais": 24, "dunkerque": 23, "arras": 22, "compiegne": 21, "evreux": 23,
+  "cherbourg-en-cotentin": 22, "saint-nazaire": 21, "ajaccio": 15, "bastia": 16,
+};
+const TF_M2_DEFAUT = 20;
+
+/** Taxe foncière annuelle estimée, en euros. */
+export function estimerTaxeFonciere(prix: number, surface: number, villeKey?: string): number {
+  // Paris et ses arrondissements, Lyon et Marseille partagent le taux de la commune
+  const base = villeKey ? villeKey.replace(/-\d+$/, "") : "";
+  const parM2 = TF_PAR_M2[villeKey ?? ""] ?? TF_PAR_M2[base] ?? TF_M2_DEFAUT;
+  if (surface > 0) return Math.round(surface * parM2 / 10) * 10;
+  // Sans surface : repli sur un pourcentage du prix (~0,7 %, usuel en France)
+  if (prix > 0) return Math.round(prix * 0.007 / 10) * 10;
+  return 0;
+}
+
+/** Charges de copropriété annuelles estimées, part propriétaire comprise. */
+export function estimerChargesCopro(prix: number, surface: number, type: "ap" | "ma"): number {
+  // Une maison n'a pas de copropriété : on retient un entretien courant réduit.
+  if (type === "ma") return surface > 0 ? Math.round(surface * 8 / 10) * 10 : Math.round(prix * 0.003 / 10) * 10;
+  if (surface > 0) return Math.round(surface * 32 / 10) * 10;   // ~32 €/m²/an, moyenne nationale
+  return Math.round(prix * 0.01 / 10) * 10;
+}
+
+/** Mobilier à prévoir pour un meublé, selon le nombre de pièces. */
+export function estimerMobilier(pieces: number, surface: number): number {
+  const p = pieces > 0 ? pieces : surface > 0 ? Math.max(1, Math.round(surface / 25)) : 2;
+  // Équipement complet d'un LMNP : ~3 500 € la première pièce, puis ~1 500 €
+  return Math.min(20000, 3500 + Math.max(0, p - 1) * 1500);
+}
+
+/** Loyer meublé mensuel de marché, à partir des données ville de l'observatoire. */
+export function estimerLoyer(villeKey: string | undefined, type: "ap" | "ma", surface: number): number | null {
+  if (!villeKey || surface <= 0) return null;
+  const v = loyersData[villeKey];
+  if (!v) return null;
+  const grille = type === "ma" ? v.ma : v.ap;
+  return Math.round(grille.m * surface / 10) * 10;
+}
+
+const fEuro = (v: number) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
+
+/**
+ * Complète les données d'une annonce par des estimations, et renvoie la liste
+ * des postes estimés pour pouvoir les signaler dans l'interface.
+ */
+export function completerAnnonce(a: AnnonceExtraite): {
+  champs: Record<string, string>;
+  estimations: Estimation[];
+} {
+  const champs: Record<string, string> = {};
+  const estimations: Estimation[] = [];
+  const type = a.type ?? "ap";
+  const prix = a.prix ?? 0;
+  const surface = a.surface ?? 0;
+  const pieces = a.pieces ?? 0;
+
+  const pousser = (champ: ChampEstimable, libelle: string, valeur: number | string, affichage: string, methode: string) => {
+    champs[champ] = String(valeur);
+    estimations.push({ champ, libelle, valeur: String(valeur), affichage, methode });
+  };
+
+  // ── Postes toujours absents d'une annonce ────────────────────────────────
+  if (prix > 0) {
+    const notaire = Math.round(prix * 0.075);
+    pousser("notaire", "Frais de notaire", notaire, fEuro(notaire),
+      "7,5 % du prix d'achat, barème de l'ancien.");
+  }
+
+  if (a.chargesCoproMensuelles != null && a.chargesCoproMensuelles > 0) {
+    champs.chargesCopro = String(Math.round(a.chargesCoproMensuelles * 12));
+  } else {
+    const cc = estimerChargesCopro(prix, surface, type);
+    if (cc > 0) pousser("chargesCopro", type === "ma" ? "Entretien annuel du bien" : "Charges de copropriété",
+      cc, `${fEuro(cc)}/an`,
+      type === "ma" ? "Environ 8 €/m² et par an pour une maison." : "Environ 32 €/m² et par an, part propriétaire comprise.");
+  }
+
+  if (a.taxeFonciere != null && a.taxeFonciere > 0) {
+    champs.taxeFonciere = String(Math.round(a.taxeFonciere));
+  } else {
+    const tf = estimerTaxeFonciere(prix, surface, a.villeKey);
+    if (tf > 0) pousser("taxeFonciere", "Taxe foncière", tf, `${fEuro(tf)}/an`,
+      a.villeLabel
+        ? `Taux moyen constaté à ${a.villeLabel}, appliqué à ${surface > 0 ? `${surface} m²` : "ce budget"}.`
+        : "Taux moyen national appliqué à la surface du bien.");
+  }
+
+  // ── Loyer : seulement si l'annonce est une vente (pas de loyer affiché) ──
+  if (a.loyerMensuel != null && a.loyerMensuel > 0) {
+    champs.loyer = String(Math.round(a.loyerMensuel));
+  } else {
+    const l = estimerLoyer(a.villeKey, type, surface);
+    if (l && l > 0) pousser("loyer", "Loyer mensuel hors charges", l, `${fEuro(l)}/mois`,
+      `Loyer meublé médian à ${a.villeLabel ?? "cette commune"} (Observatoire des loyers), appliqué à ${surface} m².`);
+  }
+
+  // ── Équipement et charges d'exploitation ─────────────────────────────────
+  const mob = estimerMobilier(pieces, surface);
+  pousser("mobilier", "Mobilier et équipement", mob, fEuro(mob),
+    `Budget d'ameublement complet pour ${pieces > 0 ? `${pieces} pièce${pieces > 1 ? "s" : ""}` : "ce bien"}.`);
+
+  pousser("assurancePNO", "Assurance propriétaire non occupant", "3", "3 % des loyers",
+    "Prime habituelle d'une PNO avec garantie loyers impayés.");
+  pousser("entretienCourant", "Entretien courant", "500", `${fEuro(500)}/an`,
+    "Provision usuelle pour petites réparations et remises en état.");
+  pousser("comptabilite", "Comptabilité LMNP", "600", `${fEuro(600)}/an`,
+    "Honoraires d'un cabinet pour une déclaration au réel.");
+
+  return { champs, estimations };
+}
