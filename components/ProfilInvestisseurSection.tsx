@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useUser } from "@clerk/nextjs";
 import {
   type ProfilInvestisseur, PROFIL_DEFAUT,
-  lireProfilLocal, sauvegarderProfil, chargerProfilCompte, effacerProfilLocal,
+  sauvegarderProfil, chargerProfilCompte, effacerProfilCompte,
 } from "@/lib/profilInvestisseur";
 
 type TMI = 0 | 11 | 30 | 41 | 45;
@@ -17,21 +17,18 @@ export default function ProfilInvestisseurSection() {
   const { user, isSignedIn, isLoaded } = useUser();
   const [p, setP] = useState<ProfilInvestisseur>(PROFIL_DEFAUT);
   const [existe, setExiste] = useState(false);
-  const [etat, setEtat] = useState<"repos" | "envoi" | "ok">("repos");
+  const [etat, setEtat] = useState<"repos" | "envoi" | "ok" | "erreur">("repos");
 
+  const adresse = user?.primaryEmailAddress;
+  const emailVerifie = adresse?.verification.status === "verified" ? adresse.emailAddress : undefined;
   useEffect(() => {
-    const local = lireProfilLocal();
-    if (local) { setP(local); setExiste(true); }
-  }, []);
-
-  useEffect(() => {
-    if (!isSignedIn || !user?.id) return;
+    if (!user?.id) return;
     let vivant = true;
-    chargerProfilCompte(user.id).then(compte => {
+    chargerProfilCompte(emailVerifie).then(compte => {
       if (vivant && compte) { setP(compte); setExiste(true); }
     });
     return () => { vivant = false; };
-  }, [isSignedIn, user?.id]);
+  }, [user?.id, emailVerifie]);
 
   const maj = <K extends keyof ProfilInvestisseur>(k: K, v: ProfilInvestisseur[K]) => {
     setP(prev => ({ ...prev, [k]: v }));
@@ -40,22 +37,14 @@ export default function ProfilInvestisseurSection() {
 
   const enregistrer = async () => {
     setEtat("envoi");
-    await sauvegarderProfil(p, isSignedIn ? user?.id : undefined);
+    if (!user || !await sauvegarderProfil(p, user.id)) return setEtat("erreur");
     setExiste(true);
     setEtat("ok");
   };
 
   const effacer = async () => {
-    effacerProfilLocal();
-    if (isSignedIn && user?.id) {
-      try {
-        await fetch("/api/profil", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: user.id }),
-        });
-      } catch { /* la suppression locale a déjà eu lieu */ }
-    }
+    setEtat("envoi");
+    if (!user || !await effacerProfilCompte(emailVerifie)) return setEtat("erreur");
     setP(PROFIL_DEFAUT);
     setExiste(false);
     setEtat("repos");
@@ -142,12 +131,13 @@ export default function ProfilInvestisseurSection() {
           {etat === "envoi" ? "Enregistrement…" : "Enregistrer mon profil"}
         </button>
         {existe && (
-          <button type="button" onClick={effacer}
+          <button type="button" onClick={effacer} disabled={etat === "envoi"}
             className="px-5 py-3 rounded-xl text-sm font-medium transition-opacity hover:opacity-[0.88]"
             style={{ background: "transparent", color: "rgba(26,22,18,0.5)", border: "0.5px solid rgba(26,22,18,0.18)", cursor: "pointer" }}>
             Supprimer
           </button>
         )}
+        {etat === "erreur" && <span role="alert" className="text-sm text-[#8A2E20]">Modification non enregistrée. Réessayez.</span>}
         {etat === "ok" && (
           <span className="text-[13px] font-semibold" style={{ color: "#1A7A52" }}>✓ Profil enregistré</span>
         )}

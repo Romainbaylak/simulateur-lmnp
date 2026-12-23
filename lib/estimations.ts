@@ -136,17 +136,20 @@ export function completerAnnonce(a: AnnonceExtraite): {
     const cc = estimerChargesCopro(prix, surface, type);
     if (cc > 0) pousser("chargesCopro", type === "ma" ? "Entretien annuel du bien" : "Charges de copropriété",
       cc, `${fEuro(cc)}/an`,
-      type === "ma" ? "Environ 8 €/m² et par an pour une maison." : "Environ 32 €/m² et par an, part propriétaire comprise.");
+      surface > 0
+        ? type === "ma" ? "Environ 8 €/m² par an pour une maison." : "Environ 32 €/m² par an, part propriétaire comprise."
+        : type === "ma" ? "0,3 % du prix d’achat par an." : "1 % du prix d’achat par an.");
   }
 
   if (a.taxeFonciere != null && a.taxeFonciere > 0) {
     champs.taxeFonciere = String(Math.round(a.taxeFonciere));
   } else {
     const tf = estimerTaxeFonciere(prix, surface, a.villeKey);
+    const tarif = TF_PAR_M2[a.villeKey?.replace(/-\d+$/, "") ?? ""];
     if (tf > 0) pousser("taxeFonciere", "Taxe foncière", tf, `${fEuro(tf)}/an`,
-      a.villeLabel
-        ? `Taux moyen constaté à ${a.villeLabel}, appliqué à ${surface > 0 ? `${surface} m²` : "ce budget"}.`
-        : "Taux moyen national appliqué à la surface du bien.");
+      surface <= 0 ? "Surface inconnue. Estimation à 0,7 % du prix d’achat par an."
+        : tarif && a.villeLabel ? `Environ ${tarif} €/m² par an à ${a.villeLabel}, pour ${surface} m².`
+        : `Estimation par défaut de ${TF_M2_DEFAUT} €/m² par an, pour ${surface} m².`);
   }
 
   // ── Loyer : seulement si l'annonce est une vente (pas de loyer affiché) ──

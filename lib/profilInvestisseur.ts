@@ -35,38 +35,41 @@ export function lireProfilLocal(): ProfilInvestisseur | null {
   } catch { return null; }
 }
 
-export function ecrireProfilLocal(p: ProfilInvestisseur): void {
-  if (typeof window === "undefined") return;
-  try { localStorage.setItem(CLE, JSON.stringify({ ...p, majLe: Date.now() })); } catch { /* quota */ }
-}
-
-export function effacerProfilLocal(): void {
-  if (typeof window === "undefined") return;
-  try { localStorage.removeItem(CLE); } catch { /* ignore */ }
-}
-
-/** Enregistre le profil sur le compte du client, en plus du poste local. */
-export async function sauvegarderProfil(p: ProfilInvestisseur, userId?: string): Promise<void> {
-  ecrireProfilLocal(p);
-  if (!userId) return;
+/** Sans compte, le profil est disponible dans ce navigateur uniquement. */
+export async function sauvegarderProfil(p: ProfilInvestisseur, userId?: string): Promise<boolean> {
   try {
-    await fetch("/api/profil", {
+    if (!userId) {
+      localStorage.setItem(CLE, JSON.stringify({ ...p, majLe: Date.now() }));
+      return true;
+    }
+    const r = await fetch("/api/profil", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, profil: p }),
+      body: JSON.stringify({ profil: { ...p, email: undefined } }),
     });
-  } catch { /* le profil local suffit si le réseau manque */ }
+    return r.ok && (await r.json()).ok === true;
+  } catch { return false; }
 }
 
-/** Récupère le profil du compte, et le recopie en local. */
-export async function chargerProfilCompte(userId: string): Promise<ProfilInvestisseur | null> {
+/** Le serveur identifie le compte à partir de la session Clerk. */
+export async function chargerProfilCompte(emailVerifie?: string): Promise<ProfilInvestisseur | null> {
+  const local = lireProfilLocal();
+  const invite = emailVerifie && local?.email?.toLowerCase() === emailVerifie.toLowerCase() ? local : null;
   try {
-    const r = await fetch(`/api/profil?userId=${encodeURIComponent(userId)}`);
+    const r = await fetch("/api/profil", { cache: "no-store" });
     if (!r.ok) return null;
     const { profil } = await r.json();
-    if (!profil) return null;
-    const complet = { ...PROFIL_DEFAUT, ...profil } as ProfilInvestisseur;
-    ecrireProfilLocal(complet);
-    return complet;
+    return profil ? { ...PROFIL_DEFAUT, ...profil } : invite;
   } catch { return null; }
+}
+
+export async function effacerProfilCompte(emailVerifie?: string): Promise<boolean> {
+  try {
+    const r = await fetch("/api/profil", { method: "DELETE" });
+    if (!r.ok || !(await r.json()).ok) return false;
+    if (emailVerifie && lireProfilLocal()?.email?.toLowerCase() === emailVerifie.toLowerCase()) {
+      localStorage.removeItem(CLE);
+    }
+    return true;
+  } catch { return false; }
 }

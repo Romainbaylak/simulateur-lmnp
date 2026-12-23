@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
 // POST /api/simulations  { userId, name, data, savedAt }
 export async function POST(req: NextRequest) {
   const { userId, name, data, savedAt } = await req.json();
-  if (!userId || !name) return NextResponse.json({ error: "userId et name requis" }, { status: 400 });
+  if (!userId || typeof name !== "string" || !name || name === "__profil_investisseur__") return NextResponse.json({ error: "userId et name requis" }, { status: 400 });
 
   const { error } = await supabaseAdmin
     .from("simulations")
@@ -41,7 +41,7 @@ export async function DELETE(req: NextRequest) {
   const { userId, id, name } = await req.json();
   if (!userId) return NextResponse.json({ error: "userId requis" }, { status: 400 });
 
-  let query = supabaseAdmin.from("simulations").delete().eq("user_id", userId);
+  let query = supabaseAdmin.from("simulations").delete().eq("user_id", userId).neq("name", "__profil_investisseur__");
   if (id) {
     query = query.eq("id", id);
   } else if (name) {

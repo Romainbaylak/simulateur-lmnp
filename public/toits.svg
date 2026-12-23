@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 360 295" fill="none" stroke="#F3AB7D" stroke-linejoin="round" stroke-width="1.25">
+  <defs>
+    <g id="fenetre">
+      <path d="M0 29V0h16v29M0 9h16M8 0v29M-3 29h22M-3 32h22"/>
+    </g>
+    <g id="etage">
+      <use xlink:href="#fenetre"/><use xlink:href="#fenetre" x="37"/><use xlink:href="#fenetre" x="74"/><use xlink:href="#fenetre" x="111"/>
+    </g>
+    <g id="lucarne">
+      <path d="M-5 0v-24q13-20 26 0V0M-8-25q16-24 32 0M0 0v-22h16V0M8-22V0"/>
+    </g>
+    <g id="immeuble">
+      <path d="M0 256V63h148v193M-5 58h158l-5 5H0zM1 58 16 6h116l15 52M15 10h119M-6 164h159l-5 5H0zM-5 150h158v14H-5z"/>
+      <path d="M-2 157h152" stroke-dasharray="1 5" stroke-width="13"/>
+      <use xlink:href="#lucarne" x="21" y="58"/><use xlink:href="#lucarne" x="66" y="58"/><use xlink:href="#lucarne" x="111" y="58"/>
+      <use xlink:href="#etage" x="11" y="77"/><use xlink:href="#etage" x="11" y="121"/><use xlink:href="#etage" x="11" y="182"/>
+    </g>
+    <linearGradient id="fondu"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+    <mask id="bord"><path fill="url(#fondu)" stroke="none" d="M0 0h360v295H0z"/></mask>
+  </defs>
+  <g mask="url(#bord)">
+    <use xlink:href="#immeuble" x="-35" y="46"/>
+    <path d="M49 52V23h18v29M46 23v-5h24v5zM115 113h26l14-40h62l13 40v52M116 117h113M128 113V92h9v21M152 73v-9h68v9zM169 64V50h12v14M147 295V155M151 156l12-38h124l13 38M145 156h160v5H145zM144 255h161v5H144z"/>
+    <use xlink:href="#fenetre" x="121" y="132"/>
+    <use xlink:href="#fenetre" x="121" y="182"/>
+    <use xlink:href="#fenetre" x="121" y="232"/>
+    <use xlink:href="#etage" x="161" y="172"/>
+    <use xlink:href="#etage" x="161" y="216"/>
+    <use xlink:href="#etage" x="161" y="272"/>
+    <path d="M242 118V90h15v28M238 90v-4h23v4ZM275 118V99h10v19"/>
+  </g>
+</svg>

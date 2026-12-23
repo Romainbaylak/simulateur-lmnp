@@ -37,6 +37,7 @@ export default function DashboardPage() {
         <h1 className="font-light mb-4" style={{ fontSize: "clamp(1.6rem,3.5vw,2.2rem)", color: "#4E1F12", letterSpacing: "-0.02em" }}>
           Mes simulations
         </h1>
+        <Link href="/account" className="inline-block mb-5 text-sm font-medium underline underline-offset-4 text-[#803B20]">Mon profil investisseur</Link>
         <PlanBanner />
         <MesSimulationsClient />
       </div>

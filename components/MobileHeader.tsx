@@ -12,7 +12,7 @@ const NAV_LINKS = [
   { href: "/contact", label: "Contact" },
 ];
 
-export default function MobileHeader({ simulerHref = "/#simulateur" }: { simulerHref?: string }) {
+export default function MobileHeader({ simulerHref = "/#simulateur", accueil = false }: { simulerHref?: string; accueil?: boolean }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -21,11 +21,15 @@ export default function MobileHeader({ simulerHref = "/#simulateur" }: { simuler
       <div className="md:hidden flex flex-col" style={{ backgroundColor: "#4E1F12" }}>
         {/* Row 1: Simuler | hamburger + auth */}
         <div className="flex items-center justify-between px-4 pt-3 pb-2">
-          <a href={simulerHref}
+          {accueil ? (
+            <a href="/?reset=1" aria-label="Accueil toutlmnp" className="text-[21px] leading-5 text-[#F5F0E8] font-light text-center pb-1">
+              tout<br /><span className="font-medium text-[#E97844]">lmnp</span>
+            </a>
+          ) : <a href={simulerHref}
             className="text-xs font-medium px-3 py-2 transition-opacity hover:opacity-[0.88] shrink-0"
             style={{ backgroundColor: "#C95B2A", color: "#F5F0E8", borderRadius: 6 }}>
             Simuler
-          </a>
+          </a>}
           <div className="flex items-center gap-2 shrink-0">
             <HeaderAuth dark={true} />
             <button
@@ -40,11 +44,11 @@ export default function MobileHeader({ simulerHref = "/#simulateur" }: { simuler
           </div>
         </div>
         {/* Row 2: Logo centré */}
-        <div className="flex justify-center pb-3">
+        {!accueil && <div className="flex justify-center pb-3">
           <Link href="/?reset=1">
             <Logo variant="light" />
           </Link>
-        </div>
+        </div>}
       </div>
 
       {/* ─── Dropdown nav (mobile) ─── */}

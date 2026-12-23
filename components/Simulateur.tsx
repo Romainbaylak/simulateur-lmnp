@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
-import Link from "next/link";
+import EntreeSimulation from "./EntreeSimulation";
 import PopupPaiementUnite from "./PopupPaiementUnite";
 import PopupAmortLimite from "./PopupAmortLimite";
 import PopupPDFStarter from "./PopupPDFStarter";
@@ -13,7 +13,7 @@ import PopupProfilInvestisseur from "./PopupProfilInvestisseur";
 import PopupDonneesEstimees from "./PopupDonneesEstimees";
 import { computeProjection } from "@/lib/computeResultats";
 import type { AnnonceExtraite, Estimation } from "@/lib/estimations";
-import { lireProfilLocal, type ProfilInvestisseur } from "@/lib/profilInvestisseur";
+import { chargerProfilCompte, lireProfilLocal, type ProfilInvestisseur } from "@/lib/profilInvestisseur";
 
 type TypeBien = "ap" | "ma";
 type TMI = 0 | 11 | 30 | 41 | 45;
@@ -220,10 +220,10 @@ function computeResultats(
 
 const INPUT = "w-full px-3 py-2.5 text-sm rounded-md text-[#1A1612] placeholder-[rgba(26,22,18,0.35)] focus:outline-none focus:ring-1 focus:ring-[#C95B2A]";
 const INPUT_STYLE = { background: "#F5F0E8", border: "0.5px solid rgba(26,22,18,0.12)" };
-const LABEL = "block text-[11px] font-medium uppercase tracking-[0.14em] text-[rgba(26,22,18,0.45)] mb-1.5";
+const LABEL = "block text-[11px] font-medium uppercase tracking-[0.14em] text-[#68584D] mb-1.5";
 const AUTO_STYLE = { ...INPUT_STYLE, background: "rgba(201,91,42,0.06)" };
 
-export default function Simulateur({ onShowResults }: { onShowResults?: () => void } = {}) {
+export default function Simulateur({ onShowResults }: { onShowResults?: (visible: boolean) => void } = {}) {
   const { isSignedIn, user } = useUser();
   const { plan: currentPlan } = usePlan();
   const isSubscribed = currentPlan === "starter" || currentPlan === "pro";
@@ -316,7 +316,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   const [annoncePartielle, setAnnoncePartielle] = useState<AnnonceExtraite | null>(null);
   const [annonceLue, setAnnonceLue] = useState<AnnonceExtraite | null>(null);
   const [estimations, setEstimations] = useState<Estimation[]>([]);
-  const [champsEstimes, setChampsEstimes] = useState<Set<string>>(new Set());
+  const champsEstimes = useMemo(() => new Set<string>(estimations.map(e => e.champ)), [estimations]);
   const [showProfil, setShowProfil] = useState(false);
   const [showEstimees, setShowEstimees] = useState(false);
   // Empêche le recalcul automatique du notaire et des charges d'écraser les
@@ -345,21 +345,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   useEffect(() => {
     // Restauration au montage (back navigateur, rechargement)
     try {
-      // Le profil investisseur s'applique dans tous les cas : c'est lui qui
-      // évite au client de ressaisir sa situation à chaque recherche.
-      const profil = lireProfilLocal();
-      if (profil) {
-        setForm(prev => ({
-          ...prev,
-          apport: profil.apport,
-          duree: profil.duree,
-          taux: profil.taux,
-          assuranceEmprunteur: profil.assuranceEmprunteur,
-          tmi: profil.tmi,
-          gestionLocativePct: profil.gestionLocativePct || prev.gestionLocativePct,
-        }));
-      }
-
       // ?reset=1 : nouvelle simulation demandée depuis le header
       const params = new URLSearchParams(window.location.search);
       if (params.get("reset") === "1") {
@@ -373,8 +358,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
       if (!raw) return;
       const d = JSON.parse(raw);
       if (d.form) setForm(d.form);
-      // Une simulation déjà commencée reprend sur le formulaire, pas sur le lien
-      if (d.form?.prix || d.prixNuitee) setVueSaisie("formulaire");
+      // Le brouillon reste disponible en mode Manuel, l’accueil s’ouvre sur Annonce.
+      if (d.annonceLue) {
+        setAnnonceLue(d.annonceLue);
+        setEstimations(d.estimations ?? []);
+        prixVientDeLAnnonce.current = true;
+      }
       if (d.isSaisonnier != null) setIsSaisonnier(d.isSaisonnier);
       if (d.prixNuitee != null) setPrixNuitee(d.prixNuitee);
       if (d.tauxOccBas != null) setTauxOccBas(d.tauxOccBas);
@@ -408,13 +397,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
         form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
         amortPct, amortMode, amortDureeEnsemble,
         amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
-        composants, selectedRegime,
+        composants, selectedRegime, annonceLue, estimations,
       }));
     } catch { /* ignore */ }
   }, [form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
       amortPct, amortMode, amortDureeEnsemble,
       amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
-      composants, selectedRegime]);
+      composants, selectedRegime, annonceLue, estimations]);
 
   // Effet 2 : déclenché APRÈS le rendu avec le formulaire peuplé → calcule et affiche le bilan
   useEffect(() => {
@@ -445,10 +434,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
     }
     if (d.selectedRegime) setSelectedRegime(d.selectedRegime as "micro" | "reel" | null);
     setShowResults(true);
-    onShowResults?.();
+    onShowResults?.(true);
     setTimeout(() => {
       if (verdictRef.current) {
-        const top = verdictRef.current.getBoundingClientRect().top + window.scrollY - 100;
+        const top = verdictRef.current.getBoundingClientRect().top + window.scrollY - (document.querySelector("header")?.offsetHeight ?? 100) - 16;
         window.scrollTo({ top, behavior: "smooth" });
       }
     }, 80);
@@ -558,7 +547,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
     if (scrollToResults.current) {
       scrollToResults.current = false;
       if (verdictRef.current) {
-        const top = verdictRef.current.getBoundingClientRect().top + window.scrollY - 100;
+        const top = verdictRef.current.getBoundingClientRect().top + window.scrollY - (document.querySelector("header")?.offsetHeight ?? 100) - 16;
         window.scrollTo({ top, behavior: "smooth" });
       }
     }
@@ -583,14 +572,15 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
     }
   });
 
+  const profilModifie = useRef(false);
   const updateField = useCallback(<K extends keyof FormState>(key: K, value: FormState[K]) => {
+    if (["apport", "duree", "taux", "assuranceEmprunteur", "tmi", "gestionLocativePct"].includes(key)) {
+      profilModifie.current = true;
+    }
     const stripped = typeof value === "string" ? stripLeadingZeros(value) : value;
     setForm(prev => ({ ...prev, [key]: stripped }));
     // Dès que le client saisit lui-même un montant, il cesse d'être estimé
-    setChampsEstimes(prev => {
-      if (!prev.has(key as string)) return prev;
-      const n = new Set(prev); n.delete(key as string); return n;
-    });
+    setEstimations(prev => prev.some(e => e.champ === key) ? prev.filter(e => e.champ !== key) : prev);
   }, []);
 
   const handleBlur = useCallback((field: keyof FormState) => {
@@ -605,10 +595,14 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
     if (prix > 0) {
       const notaire = Math.round(prix * 0.075);
       const chargesCopro = Math.round(prix * 0.01);
+      if (champsEstimes.has("notaire")) {
+        setEstimations(prev => prev.map(e => e.champ === "notaire"
+          ? { ...e, valeur: String(notaire), affichage: notaire.toLocaleString("fr-FR") + " €" } : e));
+      }
       setForm(prev => ({
         ...prev,
-        notaire: notaire.toString(),
-        chargesCopro: annonceLue?.chargesCoproMensuelles ? prev.chargesCopro : chargesCopro.toString(),
+        notaire: annonceLue && !champsEstimes.has("notaire") && prev.notaire ? prev.notaire : notaire.toString(),
+        chargesCopro: annonceLue && prev.chargesCopro ? prev.chargesCopro : chargesCopro.toString(),
       }));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -632,6 +626,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
     }
     if (isSimBlocked()) { setShowSimLimite(true); return; }
     incrementSimDayCount();
+    if (!showResults && estimations.length > 0) setShowEstimees(true);
     if (isSaisonnier) {
       const nuitee = parseFloat(prixNuitee) || 0;
       const lBas   = loyerSaisonnier(nuitee, parseFloat(tauxOccBas)   || 0);
@@ -643,7 +638,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
       setResultatsTriple({ bas: rBas, moyen: rMoyen, haut: rHaut });
       setResultats(rMoyen);
       setShowResults(true);
-      onShowResults?.();
+      onShowResults?.(true);
       setSelectedRegime(null);
       setSimulationValidated(false);
       scrollToResults.current = true;
@@ -658,7 +653,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
         setSliderMax(Math.max(loyerMensuel * 2, 200));
       }
       setShowResults(true);
-      onShowResults?.();
+      onShowResults?.(true);
       setSelectedRegime(null);
       setSimulationValidated(false);
       scrollToResults.current = true;
@@ -700,7 +695,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
     setSelectedRegime(null);
     setAnnonceLue(a);
     setEstimations(estims);
-    setChampsEstimes(new Set(estims.map(e => e.champ)));
     setVueSaisie("formulaire");
   };
 
@@ -730,8 +724,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
       setMontrerColler(false);
       setAnnonceContenu("");
       remplirBien(data.annonce, data.champs, data.estimations);
-      // Sans loyer de marché, laisser le client le saisir avant tout calcul.
-      setShowProfil(!data.annonce.sourceWeb && Number(data.champs.loyer) > 0);
+      setShowProfil(true);
     } catch {
       setMontrerColler(true);
       setAnnonceErreur("La lecture a échoué. Vous pouvez coller le texte de l’annonce ci-dessous.");
@@ -748,27 +741,32 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   }, [champsEstimes]);
 
   /** Le client a validé sa situation : on complète le formulaire et on simule. */
-  const validerProfil = (p: ProfilInvestisseur, simuler: boolean) => {
+  const validerProfil = (p: ProfilInvestisseur, simuler: boolean, loyer: string) => {
     setShowProfil(false);
+    profilModifie.current = true;
     const complet: FormState = {
       ...form,
+      loyer,
       apport: p.apport,
       duree: p.duree,
       taux: p.taux,
       assuranceEmprunteur: p.assuranceEmprunteur,
       tmi: p.tmi,
-      gestionLocativePct: p.gestionLocativePct || form.gestionLocativePct,
+      gestionLocativePct: p.gestionLocativePct,
     };
     setForm(complet);
     setVueSaisie("formulaire");
     if (!simuler) return;
     handleSimuler(complet);
-    if (estimations.length > 0) setShowEstimees(true);
   };
 
   const repasserAuLien = () => {
+    if (vueSaisie === "url") return;
+    setShowResults(false);
+    onShowResults?.(false);
     setVueSaisie("url");
-    setAnnonceUrl("");
+    if (annonceLue) setAnnonceUrl("");
+    window.scrollTo({ top: 0 });
     setAnnonceContenu("");
     setMontrerColler(false);
     setAnnoncePartielle(null);
@@ -776,11 +774,19 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   };
 
   const basculerManuel = () => {
-    if (annoncePartielle) remplirBien(annoncePartielle, {}, []);
-    else if (annonceLue && (annonceUrl.trim() || annonceContenu.trim())) {
-      remplirBien({ source: "", url: "" }, {}, []);
-      setAnnonceLue(null);
+    if (vueSaisie === "formulaire") return;
+    if (!form.prix && !profilModifie.current) {
+      const appliquer = (p: ProfilInvestisseur | null) => {
+        if (p && !profilModifie.current) setForm(prev => ({
+          ...prev, apport: p.apport, duree: p.duree, taux: p.taux, tmi: p.tmi,
+          assuranceEmprunteur: p.assuranceEmprunteur, gestionLocativePct: p.gestionLocativePct,
+        }));
+      };
+      const adresse = user?.primaryEmailAddress;
+      if (user) chargerProfilCompte(adresse?.verification.status === "verified" ? adresse.emailAddress : undefined).then(appliquer);
+      else appliquer(lireProfilLocal());
     }
+    if (annoncePartielle) remplirBien(annoncePartielle, {}, []);
     setVueSaisie("formulaire");
     setAnnonceErreur(null);
   };
@@ -788,7 +794,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   /** Style d'un champ : les montants estimés sont signalés en bleu. */
   const styleChamp = (cle: string, defaut: React.CSSProperties = INPUT_STYLE): React.CSSProperties =>
     champsEstimes.has(cle)
-      ? { background: "rgba(42,92,138,0.08)", border: "1.5px solid #2A5C8A", color: "#1A1612" }
+      ? { background: "rgba(42,92,138,0.08)", border: "1.5px solid #2A5C8A", color: "#194F80" }
       : defaut;
 
   const handleAjuster = () => {
@@ -1145,46 +1151,39 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
   const sectionStyle = { background: "#EDE7DC", border: "0.5px solid rgba(26,22,18,0.08)" };
 
   return (
-    <section id="simulateur" className={simulationValidated ? "pt-4 pb-16" : "py-16"} style={{ backgroundColor: "#F5F0E8" }}>
-      <div className="max-w-6xl mx-auto px-4">
+    <section id="simulateur" className="scroll-mt-24 bg-[#F5F0E8]">
+      {!showResults && (
+        <EntreeSimulation manuel={vueSaisie === "formulaire"} enCours={annonceEnCours}
+          onAnnonce={repasserAuLien} onManuel={basculerManuel} />
+      )}
+      <div className={`relative max-w-6xl mx-auto px-4 ${showResults ? (simulationValidated ? "pt-4 pb-16" : "py-16") : "-mt-28 pb-12"}`}>
 
         {/* ─── IMPORT D'ANNONCE ─── */}
-        {!simulationValidated && vueSaisie === "url" && (
-          <div className="rounded-xl p-6 md:p-10 mb-6" style={sectionStyle}>
-            <div className="max-w-2xl mx-auto text-center">
-              <h2 className="font-bold" style={{ fontSize: "clamp(1.35rem,3vw,1.9rem)", color: "#4E1F12", letterSpacing: "-0.025em", lineHeight: 1.15 }}>
-                Collez le lien de l&apos;annonce
-              </h2>
-              <p className="text-[14px] mt-2.5 mx-auto" style={{ color: "rgba(26,22,18,0.55)", lineHeight: 1.6, maxWidth: 440 }}>
-                Importez le prix, la surface et la ville depuis une annonce de vente. Vous pourrez vérifier les montants et corriger nos estimations.
-              </p>
-
-              <div className="mt-6 flex flex-col md:flex-row gap-2.5">
-                <input
-                  type="url"
-                  inputMode="url"
-                  aria-label="Lien de l’annonce"
-                  disabled={annonceEnCours}
-                  value={annonceUrl}
+        {vueSaisie === "url" && (
+          <div className="max-w-3xl mx-auto text-center">
+            <div className="rounded-3xl p-5 md:p-8 bg-[#FFFCF7] shadow-[0_12px_42px_rgba(70,31,16,0.12)]">
+              <div className="flex flex-col md:flex-row gap-3">
+                <input type="url" inputMode="url" aria-label="Lien de l’annonce" autoComplete="url"
+                  disabled={annonceEnCours} value={annonceUrl}
                   onChange={e => { setAnnonceUrl(e.target.value); setAnnonceErreur(null); setAnnoncePartielle(null); setAnnonceContenu(""); setMontrerColler(false); }}
-                  onKeyDown={e => { if (e.key === "Enter" && !annonceEnCours) lancerLectureAnnonce(); }}
-                  placeholder="https://www.seloger.com/annonces/..."
-                  className="flex-1 min-w-0 px-4 py-3.5 text-sm rounded-xl text-[#1A1612] placeholder-[rgba(26,22,18,0.35)] focus:outline-none focus:ring-2 focus:ring-[#C95B2A]"
-                  style={{ background: "#F5F0E8", border: "1px solid rgba(26,22,18,0.15)" }}
+                  onKeyDown={e => { if (e.key === "Enter") lancerLectureAnnonce(); }}
+                  placeholder="Collez le lien de l’annonce"
+                  className="flex-1 min-w-0 px-4 md:px-5 py-4 text-base rounded-xl bg-[#F5F0E8] border border-[#4E1F12]/15 text-[#1A1612] placeholder:text-[#79675D] focus:outline-none focus:ring-2 focus:ring-[#C95B2A]"
                 />
-                <button
-                  onClick={() => lancerLectureAnnonce()}
-                  disabled={annonceEnCours}
-                  className="px-7 py-3.5 text-[15px] font-semibold rounded-xl transition-opacity hover:opacity-[0.88] whitespace-nowrap"
-                  style={{ background: "#C95B2A", color: "#F5F0E8", border: "none", cursor: annonceEnCours ? "wait" : "pointer", opacity: annonceEnCours ? 0.75 : 1 }}>
-                  {annonceEnCours ? "Lecture…" : "Préremplir la simulation →"}
+                <button type="button" onClick={() => lancerLectureAnnonce()} disabled={annonceEnCours}
+                  className="flex items-center justify-center gap-3 px-6 py-4 text-base font-semibold rounded-xl transition-colors bg-[#C25424] hover:bg-[#A94319] text-white disabled:cursor-wait disabled:opacity-80">
+                  {annonceEnCours ? "Lecture en cours…" : "Lancer la simulation"}
+                  {annonceEnCours ? <span aria-hidden="true" className="h-5 w-5 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" /> :
+                    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 12h16m-7-7 7 7-7 7" />
+                    </svg>}
                 </button>
               </div>
 
-              <p className="mt-3 text-xs text-[#675950]">
-                Si la lecture échoue, OpenAI peut rechercher la fiche à partir de son lien public.{" "}
-                <Link href="/legal#confidentialite" className="underline">Confidentialité</Link>
-              </p>
+              <button type="button" onClick={basculerManuel} disabled={annonceEnCours}
+                className="mt-5 text-sm font-medium underline underline-offset-4 decoration-[#4E1F12]/35 text-[#673520] hover:decoration-current">
+                {annoncePartielle ? "Compléter les données récupérées" : "Rentrer les informations manuellement"}
+              </button>
               <div aria-live="polite">
                 {annonceEnCours && <p className="text-sm mt-4">Lecture de l’annonce en cours… Cela peut prendre quelques secondes.</p>}
                 {annonceErreur && <p role="alert" className="mt-4 text-sm text-[#8A2E20]">{annonceErreur}</p>}
@@ -1201,11 +1200,11 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 )}
               </div>
 
-              <button type="button" className="mt-4 text-sm font-medium underline underline-offset-4 text-[#803B20]"
+              {(annonceErreur || montrerColler || annonceContenu) && <button type="button" className="mt-4 text-sm font-medium underline underline-offset-4 text-[#803B20]"
                 disabled={annonceEnCours} aria-expanded={montrerColler} aria-controls="texte-annonce"
                 onClick={() => setMontrerColler(!montrerColler)}>
                 {montrerColler ? "Masquer la saisie par texte" : "Ou coller le texte de l’annonce"}
-              </button>
+              </button>}
               <div id="texte-annonce" hidden={!montrerColler} className="mt-4 rounded-xl p-4 text-left bg-[#F5F0E8]">
                 <label htmlFor="extrait-annonce" className="block text-sm font-semibold text-[#4E1F12]">
                   Copiez le prix, la surface, la ville et la description du bien.
@@ -1225,36 +1224,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 </button>
               </div>
 
-              {/* Portails reconnus */}
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5">
-                <span className="text-[11px] uppercase tracking-[0.12em] font-medium" style={{ color: "rgba(26,22,18,0.35)" }}>
-                  Exemples de sites
-                </span>
-                {["SeLoger", "Leboncoin", "Bien'ici", "Jinka", "Gens de Confiance", "PAP", "Logic-Immo"].map(n => (
-                  <span key={n} className="text-[11.5px] px-2.5 py-1 rounded-full"
-                    style={{ background: "#F5F0E8", color: "rgba(26,22,18,0.55)", border: "0.5px solid rgba(26,22,18,0.1)" }}>
-                    {n}
-                  </span>
-                ))}
-              </div>
-
-              {/* Repli manuel */}
-              <div className="mt-7 pt-6" style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)" }}>
-                <button onClick={basculerManuel} disabled={annonceEnCours}
-                  className="text-[14px] font-semibold px-6 py-3 rounded-xl transition-opacity hover:opacity-[0.88]"
-                  style={{ background: "#F5F0E8", color: "#1A1612", border: "1px solid rgba(26,22,18,0.18)", cursor: "pointer" }}>
-                  {annoncePartielle ? "Compléter les données récupérées" : "Remplir le formulaire manuellement"}
-                </button>
-                <p className="text-[12px] mt-2.5" style={{ color: "rgba(26,22,18,0.42)" }}>
-                  Certains sites limitent la lecture automatique. Dans ce cas, collez le texte de l’annonce.
-                </p>
-              </div>
             </div>
           </div>
         )}
 
         {/* ─── FORM ─── */}
-        {!simulationValidated && vueSaisie === "formulaire" && <div className="rounded-xl p-6 md:p-8 mb-6" style={sectionStyle}>
+        {!simulationValidated && vueSaisie === "formulaire" && <div className="rounded-xl p-4 sm:p-6 md:p-8 mb-6" style={sectionStyle}>
 
           {/* Bandeau de l'annonce importée / retour au lien */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-5" style={{ borderBottom: "0.5px solid rgba(26,22,18,0.1)" }}>
@@ -1265,7 +1240,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                   <div className="text-[12px] font-bold" style={{ color: "#1A7A52" }}>
                     {annonceLue.source === "Texte collé" ? "Annonce importée depuis le texte" : "Annonce importée · " + annonceLue.source}
                   </div>
-                  <div className="text-[12.5px] mt-0.5 truncate" style={{ color: "rgba(26,22,18,0.6)", maxWidth: 420 }}>
+                  <div className="text-[12.5px] mt-0.5 break-words" style={{ color: "rgba(26,22,18,0.6)", maxWidth: 420 }}>
                     {[
                       annonceLue.type === "ma" ? "Maison" : annonceLue.type === "ap" ? "Appartement" : null,
                       annonceLue.pieces && annonceLue.pieces + (annonceLue.pieces === 1 ? " pièce" : " pièces"),
@@ -1281,7 +1256,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
               </p>
             )}
             <button onClick={repasserAuLien}
-              className="text-[13px] font-semibold px-4 py-2.5 rounded-lg transition-opacity hover:opacity-[0.88] whitespace-nowrap"
+              className="text-[13px] font-semibold px-4 py-2.5 rounded-lg transition-opacity hover:opacity-[0.88]"
               style={{ background: "rgba(201,91,42,0.1)", color: "#C95B2A", border: "1px solid rgba(201,91,42,0.28)", cursor: "pointer" }}>
               {annonceLue ? "Importer une autre annonce" : "Entrer le lien de l'annonce"}
             </button>
@@ -1304,7 +1279,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
 
           {/* Légende des montants estimés */}
           {champsEstimes.size > 0 && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-3 mb-6"
+            <div id="legende-estimations" className="scroll-mt-40 md:scroll-mt-28 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-3 mb-6"
               style={{ background: "rgba(42,92,138,0.07)", border: "1px solid rgba(42,92,138,0.22)" }}>
               <span className="inline-block w-4 h-4 rounded flex-shrink-0"
                 style={{ background: "rgba(42,92,138,0.12)", border: "1.5px solid #2A5C8A" }} />
@@ -1328,7 +1303,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
 
             {/* ── LEFT : Bien & Financement ── */}
             <div className="space-y-4">
-              <div className="flex items-center justify-between" style={{ minHeight: 38 }}>
+              <div className="flex flex-wrap gap-2 items-center justify-between" style={{ minHeight: 38 }}>
                 <p className={LABEL} style={{ opacity: 1, color: "#1A1612", marginBottom: 0 }}>Bien &amp; Financement</p>
                 {/* Saisonnier button — mobile only, top-right of form */}
                 <button
@@ -1364,7 +1339,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
                   <label className={LABEL}>Mobilier (€)</label>
                   <input type="number" value={form.mobilier}
@@ -1391,10 +1366,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
-                  <label className={LABEL}>Taxe foncière/an (€)</label>
-                  <input type="number" value={form.taxeFonciere}
+                  <label className={LABEL} htmlFor="taxe-fonciere">Taxe foncière/an (€)</label>
+                  <input id="taxe-fonciere" type="number" value={form.taxeFonciere}
                     onChange={e => updateField("taxeFonciere", e.target.value)}
                     onBlur={() => handleBlur("taxeFonciere")}
                     placeholder="À renseigner" className={INPUT} style={styleChamp("taxeFonciere")} />
@@ -1763,7 +1738,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
         </div>}
 
         {/* ─── BOUTON SIMULER ─── */}
-        {!simulationValidated && vueSaisie === "formulaire" && <div className="flex justify-end items-center gap-3 mb-10">
+        {!simulationValidated && vueSaisie === "formulaire" && <div className="flex flex-wrap justify-end items-center gap-3 mb-10">
           {(() => {
             const remaining = Math.max(0, SIM_LIMIT - getSimDayCount());
             const blocked = isSimBlocked();
@@ -3580,6 +3555,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
             loyerEstime: champsEstimes.has("loyer"),
             ville: annonceLue.villeLabel,
             source: annonceLue.source,
+            sourceWeb: annonceLue.sourceWeb,
           } : undefined}
           onValider={validerProfil}
           onFermer={() => {
@@ -3592,12 +3568,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: () => vo
       {showEstimees && (
         <PopupDonneesEstimees
           estimations={estimations}
-          source={annonceLue?.source}
+          simulationDisponible={showResults}
           onFermer={() => setShowEstimees(false)}
           onVerifier={() => {
             setShowEstimees(false);
             setShowAutresCharges(true);
-            document.getElementById("simulateur")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            document.getElementById("legende-estimations")?.scrollIntoView({ behavior: "smooth", block: "start" });
           }}
         />
       )}
