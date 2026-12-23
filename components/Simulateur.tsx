@@ -14,6 +14,7 @@ import PopupSimLimite from "./PopupSimLimite";
 import PopupProfilInvestisseur from "./PopupProfilInvestisseur";
 import PopupDonneesEstimees from "./PopupDonneesEstimees";
 import { computeProjection } from "@/lib/computeResultats";
+import { lireBienPartage, tauxNotaire } from "@/lib/bienPartage";
 import type { AnnonceExtraite, Estimation } from "@/lib/estimations";
 import { chargerProfilCompte, lireProfilLocal, type ProfilInvestisseur } from "@/lib/profilInvestisseur";
 
@@ -305,6 +306,14 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   // « url » : le client colle le lien d'une annonce. « formulaire » : saisie
   // manuelle, qui reste accessible à tout moment dans les deux sens.
   const [vueSaisie, setVueSaisie] = useState<"url" | "formulaire">("url");
+  const [fiche, setFiche] = useState("");
+  const partage = useMemo(() => lireBienPartage(fiche), [fiche]);
+  useEffect(() => {
+    const ouvrir = () => setFiche(window.location.hash.startsWith("#bien=") ? window.location.hash : "");
+    ouvrir();
+    window.addEventListener("hashchange", ouvrir);
+    return () => window.removeEventListener("hashchange", ouvrir);
+  }, []);
   const [annonceUrl, setAnnonceUrl] = useState("");
   const [annonceEnCours, setAnnonceEnCours] = useState(false);
   const [annonceErreur, setAnnonceErreur] = useState<string | null>(null);
@@ -574,7 +583,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     if (prixVientDeLAnnonce.current) { prixVientDeLAnnonce.current = false; return; }
     const prix = parseFloat(form.prix) || 0;
     if (prix > 0) {
-      const notaire = Math.round(prix * (annonceLue?.source === "SeLoger Neuf" ? 0.025 : 0.075));
+      const notaire = Math.round(prix * tauxNotaire(annonceLue));
       const chargesCopro = Math.round(prix * 0.01);
       if (champsEstimes.has("notaire")) {
         setEstimations(prev => prev.map(e => e.champ === "notaire"
@@ -627,7 +636,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       villeLabel: a.villeLabel ?? "",
       travaux: "0", chargesLoyer: "0",
       mobilier: champs.mobilier ?? "0",
-      notaire: champs.notaire ?? (a.prix ? String(Math.round(a.prix * (a.source === "SeLoger Neuf" ? 0.025 : 0.075))) : ""),
+      notaire: champs.notaire ?? (a.prix ? String(Math.round(a.prix * tauxNotaire(a))) : ""),
       loyer: loyer ? String(loyer) : "",
       chargesCopro: champs.chargesCopro ?? (a.chargesCoproMensuelles ? String(Math.round(a.chargesCoproMensuelles * 12)) : ""),
       taxeFonciere: champs.taxeFonciere ?? String(a.taxeFonciere ?? ""),
@@ -646,7 +655,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const lancerLectureAnnonce = async (contenu?: string) => {
     const url = annonceUrl.trim();
     if (annonceEnCours) return;
-    if (!url && !contenu) { setAnnonceErreur("Collez d’abord le lien de l’annonce."); return; }
+    if (!partage && !url && !contenu) { setAnnonceErreur("Collez d’abord le lien de l’annonce."); return; }
     if (isSimBlocked()) { setShowSimLimite(true); return; }
 
     const controleur = new AbortController();
@@ -661,7 +670,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       const rep = await fetch("/api/annonce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, contenu: contenu ?? "" }),
+        body: JSON.stringify(partage ? { fiche } : { url, contenu: contenu ?? "" }),
         signal: controleur.signal,
       });
       const data = await rep.json();
@@ -677,6 +686,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       setMontrerColler(false);
       setAnnonceContenu("");
       remplirBien(data.annonce, data.champs, data.estimations);
+      if (partage) setFiche("");
     } catch {
       if (lecture.current !== controleur) return;
       setShowProfil(false);
@@ -1103,13 +1113,20 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
           <div className="max-w-3xl mx-auto text-center">
             <div className="rounded-3xl p-5 md:p-8 bg-[#FFFCF7] shadow-[0_12px_42px_rgba(70,31,16,0.12)]">
               <div className="flex flex-col md:flex-row gap-3">
-                <input type="url" inputMode="url" aria-label="Lien de l’annonce" autoComplete="url"
+                {partage ? (
+                  <div className="flex-1 rounded-xl bg-[#F5F0E8] p-3 text-left text-sm text-[#4E1F12]">
+                    <p className="font-semibold">Fiche partagée · Données à vérifier</p>
+                    <p>{partage.type === "ap" ? "Appartement" : "Maison"}{partage.neuf ? " · Neuf" : ""} · {partage.villeLabel} ({partage.codePostal})</p>
+                    <p>{partage.pieces} pièce{partage.pieces === 1 ? "" : "s"} · {partage.surface?.toLocaleString("fr-FR")} m² · <strong>{partage.prix?.toLocaleString("fr-FR")} €</strong></p>
+                    <button className="underline mt-1" type="button" disabled={annonceEnCours} onClick={() => setFiche("")}>Entrer un autre lien</button>
+                  </div>
+                ) : <input type="url" inputMode="url" aria-label="Lien de l’annonce" autoComplete="url"
                   disabled={annonceEnCours} value={annonceUrl}
                   onChange={e => { setAnnonceUrl(e.target.value); setLots([]); setAnnonceErreur(null); setAnnoncePartielle(null); setAnnonceContenu(""); setMontrerColler(false); }}
                   onKeyDown={e => { if (e.key === "Enter") lancerLectureAnnonce(); }}
                   placeholder="Collez le lien de l’annonce"
                   className="flex-1 min-w-0 px-4 md:px-5 py-4 text-base rounded-xl bg-[#F5F0E8] border border-[#4E1F12]/15 text-[#1A1612] placeholder:text-[#79675D] focus:outline-none focus:ring-2 focus:ring-[#C95B2A]"
-                />
+                />}
                 <button type="button" onClick={() => lancerLectureAnnonce()} disabled={annonceEnCours}
                   className="flex items-center justify-center gap-3 px-6 py-4 text-base font-semibold rounded-xl transition-colors bg-[#C25424] hover:bg-[#A94319] text-white disabled:cursor-wait disabled:opacity-80">
                   {annonceEnCours ? "Lecture en cours…" : "Lancer la simulation"}

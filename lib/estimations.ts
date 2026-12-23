@@ -5,6 +5,7 @@
 // Ces postes ont pourtant forcément un coût : on les estime ici, et chaque
 // valeur estimée est signalée pour être affichée distinctement côté client.
 
+import { tauxNotaire } from "./bienPartage";
 import { loyersData } from "@/data/loyers";
 
 export type ChampEstimable =
@@ -24,6 +25,7 @@ export interface Estimation {
 export interface AnnonceExtraite {
   url: string;
   sourceWeb?: string;
+  neuf?: boolean;
   source: string;              // "SeLoger", "Leboncoin"…
   titre?: string;
   type?: "ap" | "ma";
@@ -125,10 +127,10 @@ export function completerAnnonce(a: AnnonceExtraite): {
 
   // ── Postes toujours absents d'une annonce ────────────────────────────────
   if (prix > 0) {
-    const neuf = a.source === "SeLoger Neuf";
-    const notaire = Math.round(prix * (neuf ? 0.025 : 0.075));
+    const taux = tauxNotaire(a);
+    const notaire = Math.round(prix * taux);
     pousser("notaire", "Frais de notaire", notaire, fEuro(notaire),
-      neuf ? "2,5 % du prix dans le neuf, à confirmer auprès du notaire." : "7,5 % du prix d'achat, barème de l'ancien.");
+      taux === 0.025 ? "2,5 % du prix dans le neuf, à confirmer auprès du notaire." : "7,5 % du prix d'achat, barème de l'ancien.");
   }
 
   if (a.chargesCoproMensuelles != null && a.chargesCoproMensuelles > 0) {

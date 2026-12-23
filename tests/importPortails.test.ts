@@ -95,3 +95,21 @@ test("Une redirection suivie d’un refus conserve le portail et le lien final",
   assert.equal(r.partielle.url, final);
   assert.equal(r.recherche, "configuration");
 });
+
+test("Une fiche partagée n’importe ni URL, ni loyer, ni profil personnel", async () => {
+  async function lire(fiche: string) {
+    return (await POST(new NextRequest("https://www.toutlmnp.fr/api/annonce", {
+      method: "POST", body: JSON.stringify({ fiche }),
+    }))).json();
+  }
+  const bien = "#bien=ap&prix=487234&surface=38.2&pieces=2&ville=Paris&cp=75013&neuf=1";
+  const rep = await lire(bien + "&loyer=5000&apport=1200&url=https://example.com");
+  assert.equal(rep.via, "partage");
+  assert.equal(rep.annonce.url, "");
+  assert.equal(rep.annonce.villeKey, "paris-13");
+  assert.equal(rep.champs.apport, undefined);
+  assert.notEqual(rep.champs.loyer, "5000");
+  assert.equal(rep.champs.notaire, "12181");
+  assert.equal((await lire(bien.replace("38.2", "NaN"))).ok, false);
+  assert.equal((await lire(bien.replace("Paris", "https://example.com"))).ok, false);
+});

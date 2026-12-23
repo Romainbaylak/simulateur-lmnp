@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  parseAnnonce, portailDe, normaliserLien, annonceExploitable, lireAdresse, pageHorsAnnonce, programmeNeuf,
+  parseAnnonce, trouverVille, portailDe, normaliserLien, annonceExploitable, lireAdresse, pageHorsAnnonce, programmeNeuf,
 } from "@/lib/parseAnnonce";
 import { completerAnnonce, type AnnonceExtraite } from "@/lib/estimations";
+import { lireBienPartage } from "@/lib/bienPartage";
 import { lireAnnonceIA } from "@/lib/lireAnnonceIA";
 import { fichePublique, rechercherAnnonce, type Recherche } from "@/lib/rechercheAnnonce";
 import { telechargerAnnonce } from "@/lib/telechargerAnnonce";
@@ -22,6 +23,13 @@ export async function POST(req: NextRequest) {
   let saisie: string, contenu: string;
   try {
     const body = await req.json();
+    if (typeof body?.fiche === "string") {
+      const bien = lireBienPartage(body.fiche);
+      if (!bien) return invalide("Fiche partagée invalide.");
+      const ville = trouverVille(bien.villeLabel + " " + bien.codePostal);
+      if (ville) { bien.villeKey = ville.key; bien.villeLabel = ville.label; }
+      return NextResponse.json({ ok: true, via: "partage", annonce: bien, ...completerAnnonce(bien) });
+    }
     saisie = typeof body?.url === "string" ? body.url.trim() : "";
     contenu = typeof body?.contenu === "string" ? body.contenu.trim() : "";
   } catch {
