@@ -124,8 +124,8 @@ export default function LegalPage() {
         <SubTitle>Comment fonctionne l’import d’une annonce ?</SubTitle>
         <P>Si la lecture directe échoue, le lien public d’une fiche reconnue peut être envoyé à OpenAI
           sans les paramètres de suivi pour rechercher ce bien. Tes données de financement et ton profil
-          ne sont pas transmis à cette recherche. Les résultats restent en cache jusqu’à 15 minutes.
-          Des compteurs temporaires limitent les recherches par adresse IP et par jour.</P>
+          ne sont pas transmis à cette recherche. Les données publiques extraites avec succès peuvent
+          rester en cache pendant 24 heures pour éviter de répéter la même recherche.</P>
         <SubTitle>Pourquoi collectons-nous ces données ?</SubTitle>
         <UL items={[
           "Email → gérer ton compte et envoyer les confirmations",

@@ -47,24 +47,19 @@ test("Le texte du modèle seul, les annonces voisines et les réponses tronquée
   assert.equal(verifierRecherche(resultat(), url, { ...annonce, prix: 321000 }).etat, "contradiction");
 });
 
-test("Une seule requête payante pour les doublons, cache et quota avant envoi", async t => {
+test("Une seule requête payante pour les doublons simultanés et les lectures en cache", async t => {
   const env = { ...process.env };
   t.after(() => { process.env = env; });
   process.env.OPENAI_API_KEY = "test-fictif";
-  process.env.ANNONCE_IA_LIMITE_JOUR = "1";
   const requetes: RequestInit[] = [];
   t.mock.method(globalThis, "fetch", async (_u: string, opts: RequestInit) => {
     requetes.push(opts);
     return Response.json(resultat());
   });
-  const recherche = (lien: string) => rechercherAnnonce(lien, annonce, "test", 8000);
+  const recherche = (lien: string) => rechercherAnnonce(lien, annonce, 8000);
   const reponses = await Promise.all([recherche(url), recherche(url + "?tracking=secret")]);
   assert.ok(reponses.every(r => r.etat === "confirmee"));
   assert.equal((await recherche(url)).etat, "confirmee");
-  const refus = await recherche(url + "1");
-  assert.equal(refus.etat, "limite");
-  assert.equal(refus.limite, "jour");
-  assert.ok(refus.reprise && refus.reprise > Date.now());
   assert.equal((await recherche(url)).annonce?.prix, fiche.prix);
   assert.equal(requetes.length, 1);
   const body = JSON.parse(String(requetes[0].body));
@@ -150,7 +145,7 @@ test("Une fiche vérifiée reste disponible sans recherche payante, sauf conflit
   const lien = "https://www.leboncoin.fr/ad/ventes_immobilieres/9876543210";
   const a = { url: lien + "?token=confidentiel", source: "Leboncoin", prix: 190000,
     surface: 35, villeLabel: "Nantes", description: "coordonnées du vendeur" };
-  const chercher = (connue = annonce) => rechercherAnnonce(lien, connue, "test", 8000);
+  const chercher = (connue = annonce) => rechercherAnnonce(lien, connue, 8000);
   await memoriserFiche(a);
   const copie = await chercher();
   assert.ok(copie.luLe);
@@ -166,7 +161,7 @@ test("Une fiche vérifiée reste disponible sans recherche payante, sauf conflit
 test("La grille web est partagée entre lots, chaque lot exact conserve ses décimales", async t => {
   const { memoriserFiche } = await import("../lib/rechercheAnnonce");
   const env = process.env;
-  process.env = { ...env, OPENAI_API_KEY: "test-fictif", ANNONCE_IA_LIMITE_JOUR: "10" };
+  process.env = { ...env, OPENAI_API_KEY: "test-fictif" };
   t.after(() => { process.env = env; });
   const lien = "https://www.selogerneuf.com/annonces/neuf/programme/paris-75/345678901/";
   const fiche1 = lien + "?unitId=345678902";
@@ -179,7 +174,7 @@ test("La grille web est partagée entre lots, chaque lot exact conserve ses déc
       lots: ["Appartement 4 pièces 990 000 € 78 m²", "Appartement 2 pièces 478 000 € 41 m²"] });
     return Response.json(rep);
   });
-  const chercher = (u: string) => rechercherAnnonce(u, { source: "SeLoger Neuf", url: u }, "autre", 8000);
+  const chercher = (u: string) => rechercherAnnonce(u, { source: "SeLoger Neuf", url: u }, 8000);
   assert.equal((await chercher(fiche1)).lots?.length, 2);
   assert.equal((await chercher(fiche2)).lots?.length, 2);
   await memoriserFiche({ source: "SeLoger Neuf", villeLabel: "Paris 13e", url: fiche1, prix: 990000, surface: 78.4 });
@@ -188,21 +183,34 @@ test("La grille web est partagée entre lots, chaque lot exact conserve ses déc
   assert.equal(appels, 1);
 });
 
-test("Une limite par visiteur ne prive pas les autres visiteurs de la recherche", async t => {
+test("Les recherches distinctes continuent au-delà des anciens plafonds par visiteur et par jour", async t => {
   const env = process.env;
-  process.env = { ...env, OPENAI_API_KEY: "test-fictif", ANNONCE_IA_LIMITE_JOUR: "50" };
+  process.env = { ...env, OPENAI_API_KEY: "test-fictif", ANNONCE_IA_LIMITE_JOUR: "0" };
   t.after(() => { process.env = env; });
   let appels = 0;
   t.mock.method(globalThis, "fetch", async (_u: string, opts: RequestInit) => {
     appels++;
     return Response.json(resultat(JSON.parse(String(opts.body)).input));
   });
-  const chercher = (i: number, ip = "visiteur-a") => rechercherAnnonce(url + "3" + i, annonce, ip, 8000);
-  for (let i = 0; i < 6; i++) assert.equal((await chercher(i)).etat, "confirmee");
-  const refus = await chercher(6);
-  assert.equal(refus.limite, "visiteur");
-  assert.ok(refus.reprise && refus.reprise - Date.now() <= 600000);
-  assert.equal((await chercher(0)).annonce?.prix, fiche.prix);
-  assert.equal((await chercher(6, "visiteur-b")).etat, "confirmee");
-  assert.equal(appels, 7);
+  for (let i = 0; i < 30; i++) {
+    const lien = url + "3" + i;
+    const rep = await rechercherAnnonce(lien, { ...annonce, url: lien }, 8000);
+    assert.equal(rep.etat, "confirmee");
+    assert.equal(rep.annonce?.url, lien);
+  }
+  assert.equal(appels, 30);
+});
+
+test("Un échec de vérification peut être retenté immédiatement", async t => {
+  const env = process.env;
+  process.env = { ...env, OPENAI_API_KEY: "test-fictif" };
+  t.after(() => { process.env = env; });
+  const lien = url + "777";
+  let appels = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json(resultat(++appels === 1 ? "" : lien)));
+  const chercher = () => rechercherAnnonce(lien, { ...annonce, url: lien }, 8000);
+  assert.equal((await chercher()).etat, "sans_source");
+  assert.equal((await chercher()).etat, "confirmee");
+  assert.equal((await chercher()).etat, "confirmee");
+  assert.equal(appels, 2);
 });

@@ -2,12 +2,10 @@ import { getCache } from "@vercel/functions";
 import type { AnnonceExtraite } from "./estimations";
 import { lireAdresse, normaliserLien, pageHorsAnnonce, parseAnnonce, portailDe, programmeNeuf, trouverVille } from "./parseAnnonce";
 
-type Etat = "format" | "tronquee" | "confirmee" | "choix" | "sans_source" | "incomplete" | "contradiction" | "limite" |
+type Etat = "format" | "tronquee" | "confirmee" | "choix" | "sans_source" | "incomplete" | "contradiction" |
   "indisponible" | "auth" | "quota" | "service" | "delai" | "configuration" | "requete";
 export type Recherche = {
   etat: Etat;
-  limite?: "jour" | "visiteur" | "configuration";
-  reprise?: number;
   luLe?: number;
   annonce?: AnnonceExtraite;
   lots?: AnnonceExtraite[];
@@ -208,30 +206,8 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
   } catch { return { etat: signal.aborted ? "delai" : "service" }; }
 }
 
-// Un même lien simultané ne lance qu'une recherche par instance. Le cache
-// Vercel mutualise les résultats et les compteurs régionaux entre instances.
-// Il ne constitue pas un plafond de facturation global et atomique.
+// Les demandes simultanées pour la même fiche partagent un seul appel.
 const enCours = new Map<string, Promise<Recherche>>();
-let file = Promise.resolve();
-async function reserver(ip: string): Promise<Recherche | null> {
-  const cache = getCache({ namespace: "annonces-budget" });
-  const jour = new Date().toISOString().slice(0, 10);
-  const tranche = Math.floor(Date.now() / 600000);
-  const cleIp = tranche + ":" + ip;
-  const [total, client] = await Promise.all([cache.get(jour), cache.get(cleIp)]);
-  const limite = Number(process.env.ANNONCE_IA_LIMITE_JOUR ?? 20);
-  if (!Number.isSafeInteger(limite) || limite <= 0) return { etat: "limite", limite: "configuration" };
-  if (Number(total) >= limite) {
-    return { etat: "limite", limite: "jour", reprise: Date.parse(jour + "T00:00:00Z") + 86400000 };
-  }
-  if (Number(client) >= 6) return { etat: "limite", limite: "visiteur", reprise: (tranche + 1) * 600000 };
-  await Promise.all([
-    cache.set(jour, Number(total) + 1, { ttl: 86400 }),
-    cache.set(cleIp, Number(client) + 1, { ttl: 600, name: "limite-annonces" }),
-  ]);
-  return null;
-}
-
 const DUREE_FICHE = 86400;
 const fiches = () => getCache({ namespace: "annonces-publiques-v1" });
 
@@ -259,7 +235,7 @@ function compatible(resultat: Recherche | null, connue: AnnonceExtraite) {
     (!connue.type || connue.type === a.type);
 }
 
-export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, ip: string, delai: number): Promise<Recherche> {
+export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, delai: number): Promise<Recherche> {
   const cible = fichePublique(url);
   if (!cible) return { etat: "indisponible" };
   // Un lot précis est toujours prioritaire. La recherche web ne voit que la
@@ -280,20 +256,11 @@ export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, ip
   const attente = enCours.get(cleCache);
   if (attente) return attente;
   const appel = async (): Promise<Recherche> => {
-    const echecs = getCache({ namespace: "annonces-echecs-" + modele });
-    const recent = await echecs.get(cleCache) as Recherche | null;
-    if (recent) return recent;
-    const reservation = file.then(() => reserver(ip));
-    file = reservation.then(() => {}, () => {});
-    const refus = await reservation;
-    if (refus) return refus;
     const resultat = await interrogerOpenAI(lien, connue, cle, delai);
     if (resultat.annonce) {
       await memoriserFiche(resultat.annonce).catch(() => {});
     } else if (resultat.lots) {
       await cache.set(cleCache, { ...resultat, luLe: Date.now() }, { ttl: DUREE_FICHE, name: "grille-programme" }).catch(() => {});
-    } else if (["sans_source", "incomplete", "tronquee", "format"].includes(resultat.etat)) {
-      await echecs.set(cleCache, resultat, { ttl: 120, name: "echec-annonce" }).catch(() => {});
     }
     return resultat;
   };

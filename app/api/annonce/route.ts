@@ -110,8 +110,7 @@ export async function POST(req: NextRequest) {
       }
     }
     if (peutReessayer && !annonceExploitable(annonce) && fichePublique(url)) {
-      const ip = req.headers.get("x-vercel-forwarded-for") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "local";
-      const resultat = await rechercherAnnonce(url, annonce, ip, Math.min(19000, 27500 - (Date.now() - debut)));
+      const resultat = await rechercherAnnonce(url, annonce, Math.min(19000, 27500 - (Date.now() - debut)));
       recherche = resultat.etat;
       if (resultat.lots?.length) {
         const lots = resultat.lots.map(lot => ({
@@ -126,14 +125,8 @@ export async function POST(req: NextRequest) {
         return succes();
       }
       // Aucune donnée proposée par une IA sans preuve ne passe au formulaire.
-      if (recherche === "limite") {
-        const heure = resultat.reprise && new Date(resultat.reprise).toLocaleTimeString("fr-FR", {
-          timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit",
-        });
-        const raison = resultat.limite === "jour" ? "Le quota quotidien du site est atteint."
-          : resultat.limite === "visiteur" ? "Trop de recherches en quelques minutes." : "Recherche temporairement indisponible.";
-        return echec("verification", raison + (heure ? " Réessayez à " + heure + " (heure de Paris)." : "") +
-          " Vous pouvez aussi coller le texte dès maintenant.");
+      if (recherche === "quota") {
+        return echec("verification", "Le service de recherche est temporairement indisponible. Réessayez plus tard ou collez le texte de l’annonce.");
       }
       if (recherche !== "configuration") {
         return echec("verification", programmeNeuf(url) ? "Impossible d’identifier ce lot. Copiez sa ligne avec le prix, la surface et la ville."

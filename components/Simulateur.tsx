@@ -656,7 +656,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const url = annonceUrl.trim();
     if (annonceEnCours) return;
     if (!partage && !url && !contenu) { setAnnonceErreur("Collez d’abord le lien de l’annonce."); return; }
-    if (isSimBlocked()) { setShowSimLimite(true); return; }
 
     const controleur = new AbortController();
     lecture.current = controleur;
