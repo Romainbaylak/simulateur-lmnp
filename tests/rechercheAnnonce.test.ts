@@ -137,3 +137,49 @@ test("Le titre cité de Belles Demeures fournit les chiffres sans double transcr
   assert.equal(verifierRecherche(rep, cible, { ...connue, surface: 165 }).etat, "contradiction");
   assert.equal(verifierRecherche(rep, cible.replace("291336823", "291336822"), connue).etat, "sans_source");
 });
+
+test("Une fiche vérifiée reste disponible sans recherche payante, sauf conflit ou expiration", async t => {
+  const { memoriserFiche } = await import("../lib/rechercheAnnonce");
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, OPENAI_API_KEY: "" };
+  const lien = "https://www.leboncoin.fr/ad/ventes_immobilieres/9876543210";
+  const a = { url: lien + "?token=confidentiel", source: "Leboncoin", prix: 190000,
+    surface: 35, villeLabel: "Nantes", description: "coordonnées du vendeur" };
+  const chercher = (connue = annonce) => rechercherAnnonce(lien, connue, "test", 8000);
+  await memoriserFiche(a);
+  const copie = await chercher();
+  assert.ok(copie.luLe);
+  assert.equal(copie.annonce?.url, lien);
+  assert.equal(copie.annonce?.prix, 190000);
+  assert.equal(copie.annonce?.description, undefined);
+  const autre = { ...annonce, prix: 250000 };
+  assert.equal((await chercher(autre)).annonce, undefined);
+  await memoriserFiche(a, Date.now() - 86400001);
+  assert.equal((await chercher()).annonce, undefined);
+});
+
+test("La grille web est partagée entre lots, chaque lot exact conserve ses décimales", async t => {
+  const { memoriserFiche } = await import("../lib/rechercheAnnonce");
+  const env = process.env;
+  process.env = { ...env, OPENAI_API_KEY: "test-fictif", ANNONCE_IA_LIMITE_JOUR: "10" };
+  t.after(() => { process.env = env; });
+  const lien = "https://www.selogerneuf.com/annonces/neuf/programme/paris-75/345678901/";
+  const fiche1 = lien + "?unitId=345678902";
+  const fiche2 = lien + "?unitId=345678903";
+  let appels = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    appels++;
+    const rep = resultat(lien);
+    rep.output[1].content![0].text = JSON.stringify({ adresse: "Paris 13ème 75013",
+      lots: ["Appartement 4 pièces 990 000 € 78 m²", "Appartement 2 pièces 478 000 € 41 m²"] });
+    return Response.json(rep);
+  });
+  const chercher = (u: string) => rechercherAnnonce(u, { source: "SeLoger Neuf", url: u }, "autre", 8000);
+  assert.equal((await chercher(fiche1)).lots?.length, 2);
+  assert.equal((await chercher(fiche2)).lots?.length, 2);
+  await memoriserFiche({ source: "SeLoger Neuf", villeLabel: "Paris 13e", url: fiche1, prix: 990000, surface: 78.4 });
+  assert.equal((await chercher(fiche1)).annonce?.surface, 78.4);
+  assert.equal((await chercher(fiche2)).annonce, undefined);
+  assert.equal(appels, 1);
+});

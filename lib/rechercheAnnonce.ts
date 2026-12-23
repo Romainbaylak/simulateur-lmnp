@@ -4,7 +4,15 @@ import { lireAdresse, normaliserLien, pageHorsAnnonce, parseAnnonce, portailDe, 
 
 type Etat = "format" | "tronquee" | "confirmee" | "choix" | "sans_source" | "incomplete" | "contradiction" | "limite" |
   "indisponible" | "auth" | "quota" | "service" | "delai" | "configuration" | "requete";
-export type Recherche = { etat: Etat; annonce?: AnnonceExtraite; lots?: AnnonceExtraite[] };
+export type Recherche = {
+  etat: Etat;
+  limite?: "jour" | "visiteur" | "configuration";
+  reprise?: number;
+  luLe?: number;
+  annonce?: AnnonceExtraite;
+  lots?: AnnonceExtraite[];
+};
+
 type Sortie = {
   type: string;
   status?: string;
@@ -169,7 +177,7 @@ const consigneProgramme = `Ouvre directement l’URL du programme SeLoger Neuf f
 Première ligne : un objet JSON compact sans Markdown {"adresse":"commune, arrondissement et code postal tels qu'affichés","lots":["Appartement 2 pièces 310 000 € 42 m²","Studio 205 000 € 25 m²"]}. Remplace ces exemples par les lignes réelles du tableau de tous les types, jusqu'à 24 logements. Pour chaque lot indique ensemble type, pièces, prix total et surface habitable en m². Jamais de tarif de départ, de fourchette, de prix au m², de surface de terrasse ou d'autre programme. N'invente aucun chiffre.
 Deuxième ligne : cite obligatoirement la fiche du programme avec une citation web cliquable. Aucune autre source.`;
 
-export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle: string, delai: number, essai?: { model: string; stats: Record<string, unknown> }): Promise<Recherche> {
+export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle: string, delai: number): Promise<Recherche> {
   const cible = fichePublique(url);
   if (!cible) return { etat: "indisponible" };
   const programme = programmeNeuf(url);
@@ -183,7 +191,7 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
       method: "POST", cache: "no-store", signal, redirect: "error",
       headers: { Authorization: "Bearer " + cle, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: essai?.model ?? modele, store: false, instructions: instruction, input,
+        model: modele, store: false, instructions: instruction, input,
         include: ["web_search_call.action.sources"],
         reasoning: { effort: "low" }, max_output_tokens: 1200, max_tool_calls: 2,
         tools: [{ type: "web_search", search_context_size: "low", filters: { allowed_domains: [cible.domaine] } }],
@@ -196,17 +204,7 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
       if (rep.status === 429) return { etat: "quota" };
       return { etat: rep.status === 400 || rep.status === 404 ? "requete" : "service" };
     }
-    const reponse = await rep.json();
-    if (essai) {
-      const sortie = (reponse.output ?? []) as Sortie[];
-      const texte = sortie.flatMap(o => o.content ?? []).map(c => c.text).join(" ");
-      Object.assign(essai.stats, { model: reponse.model, tokens: reponse.usage?.total_tokens,
-        types: sortie.filter(o => o.type === "web_search_call").map(o => o.action),
-        absent: /INTROUVABLE/i.test(texte), longueur: texte.length,
-        citations: sortie.flatMap(o => o.content ?? []).flatMap(c => c.annotations ?? []).map(c => c.url),
-      });
-    }
-    return verifierRecherche(reponse, url, connue);
+    return verifierRecherche(await rep.json(), url, connue);
   } catch { return { etat: signal.aborted ? "delai" : "service" }; }
 }
 
@@ -215,42 +213,91 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
 // Il ne constitue pas un plafond de facturation global et atomique.
 const enCours = new Map<string, Promise<Recherche>>();
 let file = Promise.resolve();
-async function reserver(ip: string) {
+async function reserver(ip: string): Promise<Recherche | null> {
   const cache = getCache({ namespace: "annonces-budget" });
   const jour = new Date().toISOString().slice(0, 10);
   const tranche = Math.floor(Date.now() / 600000);
   const cleIp = tranche + ":" + ip;
   const [total, client] = await Promise.all([cache.get(jour), cache.get(cleIp)]);
   const limite = Number(process.env.ANNONCE_IA_LIMITE_JOUR ?? 20);
-  if (!Number.isSafeInteger(limite) || Number(total) >= limite || Number(client) >= 6) return false;
+  if (!Number.isSafeInteger(limite) || limite <= 0) return { etat: "limite", limite: "configuration" };
+  if (Number(total) >= limite) {
+    return { etat: "limite", limite: "jour", reprise: Date.parse(jour + "T00:00:00Z") + 86400000 };
+  }
+  if (Number(client) >= 6) return { etat: "limite", limite: "visiteur", reprise: (tranche + 1) * 600000 };
   await Promise.all([
     cache.set(jour, Number(total) + 1, { ttl: 86400 }),
     cache.set(cleIp, Number(client) + 1, { ttl: 600, name: "limite-annonces" }),
   ]);
-  return true;
+  return null;
+}
+
+const DUREE_FICHE = 86400;
+const fiches = () => getCache({ namespace: "annonces-publiques-v1" });
+
+// Seules les extractions automatiques réussies rejoignent le cache commun.
+// Aucune description, coordonnée, donnée de profil ou saisie d'un visiteur.
+export async function memoriserFiche(a: AnnonceExtraite, luLe = Date.now()) {
+  const cible = fichePublique(a.url);
+  if (!cible || !a.prix || !a.surface || !a.villeLabel || (programmeNeuf(a.url) && !programmeNeuf(a.url)?.lot)) return;
+  const { prix, surface, pieces, type, villeLabel, villeKey, codePostal, chargesCoproMensuelles,
+    taxeFonciere, loyerMensuel, meuble, dpe } = a;
+  const annonce: AnnonceExtraite = { url: cible.url, source: portailDe(cible.url)!, prix, surface, pieces, type,
+    villeLabel, villeKey, codePostal, chargesCoproMensuelles, taxeFonciere, loyerMensuel, meuble, dpe,
+    sourceWeb: a.sourceWeb ? cible.url : undefined };
+  await fiches().set(cible.url, { etat: "confirmee", annonce, luLe }, { ttl: DUREE_FICHE, name: "bien-verifie" });
+}
+
+function compatible(resultat: Recherche | null, connue: AnnonceExtraite) {
+  if (!resultat?.luLe || Date.now() - resultat.luLe >= DUREE_FICHE * 1000) return false;
+  const a = resultat.annonce;
+  if (!a) return !!resultat.lots?.length;
+  return (!connue.prix || connue.prix === a.prix) &&
+    (!connue.surface || connue.surface === a.surface) &&
+    (!connue.villeKey || connue.villeKey === a.villeKey) &&
+    (!connue.codePostal || !a.codePostal || connue.codePostal === a.codePostal) &&
+    (!connue.type || connue.type === a.type);
 }
 
 export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, ip: string, delai: number): Promise<Recherche> {
   const cible = fichePublique(url);
-  if (!cible || delai < 3000) return { etat: "indisponible" };
+  if (!cible) return { etat: "indisponible" };
+  // Un lot précis est toujours prioritaire. La recherche web ne voit que la
+  // grille du programme, mutualisable sans attribuer un lot à un autre.
+  const programme = programmeNeuf(cible.url);
+  const lien = programme ? cible.url.split("?")[0] : cible.url;
+  const cleCache = programme ? "grille:" + lien : lien;
+  const cache = fiches();
+  const exact = await cache.get(cible.url).catch(() => null) as Recherche | null;
+  if (exact && compatible(exact, connue)) return exact;
+  if (programme) {
+    const grille = await cache.get(cleCache).catch(() => null) as Recherche | null;
+    if (grille && compatible(grille, connue)) return grille;
+  }
+  if (delai < 3000) return { etat: "indisponible" };
   const cle = process.env.OPENAI_API_KEY?.trim();
   if (!cle) return { etat: "configuration" };
-  const attente = enCours.get(cible.url);
+  const attente = enCours.get(cleCache);
   if (attente) return attente;
   const appel = async (): Promise<Recherche> => {
-    const cache = getCache({ namespace: "annonces-web-v4-" + modele });
-    const existant = await cache.get(cible.url) as Recherche | null;
-    if (existant) return existant;
+    const echecs = getCache({ namespace: "annonces-echecs-" + modele });
+    const recent = await echecs.get(cleCache) as Recherche | null;
+    if (recent) return recent;
     const reservation = file.then(() => reserver(ip));
     file = reservation.then(() => {}, () => {});
-    if (!await reservation) return { etat: "limite" };
-    const resultat = await interrogerOpenAI(url, connue, cle, delai);
-    if (["confirmee", "choix", "sans_source", "contradiction", "incomplete", "tronquee", "format"].includes(resultat.etat)) {
-      await cache.set(cible.url, resultat, { ttl: resultat.annonce || resultat.lots ? 900 : 120, name: "fiche-annonce" });
+    const refus = await reservation;
+    if (refus) return refus;
+    const resultat = await interrogerOpenAI(lien, connue, cle, delai);
+    if (resultat.annonce) {
+      await memoriserFiche(resultat.annonce).catch(() => {});
+    } else if (resultat.lots) {
+      await cache.set(cleCache, { ...resultat, luLe: Date.now() }, { ttl: DUREE_FICHE, name: "grille-programme" }).catch(() => {});
+    } else if (["sans_source", "incomplete", "tronquee", "format"].includes(resultat.etat)) {
+      await echecs.set(cleCache, resultat, { ttl: 120, name: "echec-annonce" }).catch(() => {});
     }
     return resultat;
   };
-  const promesse = appel().catch((): Recherche => ({ etat: "service" })).finally(() => enCours.delete(cible.url));
-  enCours.set(cible.url, promesse);
+  const promesse = appel().catch((): Recherche => ({ etat: "service" })).finally(() => enCours.delete(cleCache));
+  enCours.set(cleCache, promesse);
   return promesse;
 }

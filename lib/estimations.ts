@@ -25,6 +25,7 @@ export interface Estimation {
 export interface AnnonceExtraite {
   url: string;
   sourceWeb?: string;
+  luLe?: number;
   neuf?: boolean;
   source: string;              // "SeLoger", "Leboncoin"…
   titre?: string;

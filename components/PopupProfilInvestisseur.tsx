@@ -14,7 +14,7 @@ type TMI = 0 | 11 | 30 | 41 | 45;
 
 interface Props {
   /** Résumé du bien repris de l'annonce, affiché en tête du popup. */
-  resume?: { titre?: string; prix?: number; surface?: number; ville?: string; source?: string; sourceWeb?: string };
+  resume?: { titre?: string; prix?: number; surface?: number; ville?: string; source?: string; sourceWeb?: string; luLe?: number };
   lots: AnnonceExtraite[];
   onChoisirLot: (index: number) => void;
   visible: boolean;
@@ -67,6 +67,10 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
     resume.prix && fEuro(resume.prix),
   ].filter(Boolean).join(" · ");
 
+  const luLe = resume?.luLe ?? lots[0]?.luLe;
+  const dateLecture = luLe && new Date(luLe).toLocaleString("fr-FR", {
+    timeZone: "Europe/Paris", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  });
   return (
     <FenetreSimulation titreId="titre-profil" onFermer={onFermer}>
       {saisonnier === null ? (
@@ -106,11 +110,12 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
                   {a.pieces === 1 ? "Studio" : a.pieces + " pièces"} · {a.surface?.toLocaleString("fr-FR")} m² · {fEuro(a.prix!)}
                 </option>)}
               </select>
-              <p className="text-xs mt-2">La fiche du programme indique des surfaces arrondies. Vérifiez le prix et la surface du lot.</p>
+              <p className="text-xs mt-2">{dateLecture && <>Grille consultée le {dateLecture}. </>}Les surfaces peuvent être arrondies. Vérifiez le prix et la surface du lot.</p>
               <button type="button" onClick={onFermer} className="underline mt-2">Mon logement manque, coller son descriptif</button>
             </div>
           ) : <div role="status" className="text-sm text-[#68584D] mt-1 mb-5">
             {resume ? bien : "Lecture de l’annonce…"}
+            {dateLecture && <p className="text-xs mt-1">Fiche consultée le {dateLecture}. Vérifiez que le prix est toujours à jour.</p>}
             {resume?.sourceWeb && <a className="block w-fit mt-1 text-xs underline underline-offset-2" href={resume.sourceWeb} target="_blank" rel="noopener noreferrer">
               Vérifier l’annonce {resume.source} retrouvée par OpenAI
             </a>}

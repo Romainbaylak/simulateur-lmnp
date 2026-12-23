@@ -3485,6 +3485,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
             ville: annonceLue.villeLabel,
             source: annonceLue.source,
             sourceWeb: annonceLue.sourceWeb,
+            luLe: annonceLue.luLe,
           } : undefined}
           onValider={validerProfil}
           onFermer={() => {
