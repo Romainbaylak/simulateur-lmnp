@@ -301,32 +301,65 @@ function lireTexte(texte: string, a: AnnonceExtraite) {
     a.loyerMensuel ??= mesure(loyer[1], 50, 10000);
   }
 
-  const debut = texte.slice(0, 1000);
+  // Une annonce copiée peut contenir son lien de partage ou une référence.
+  // Les exclure aussi de la recherche d'arrondissement par code postal.
+  const sansReferences = (s: string) => s
+    .replace(/(?:https?:\/\/|www\.)\S+/gi, " ")
+    .replace(/\b(?:r[eé]f(?:[eé]rence)?|id|identifiant|mandat|pl|lot)\b[\s.:#/_-]*(?:n[°ºo]\s*)?\d+\b/gi, " ");
+  const debut = sansReferences(texte.slice(0, 1000));
   const cp = debut.match(/\((\d{5})\)/)?.[1] ?? debut.match(/\b(\d{5})\b(?!\s*(?:€|euros?|eur\b))/i)?.[1];
   localiser(a, "", cp);
   if (!a.villeLabel) {
-    const v = trouverVille(a.titre ?? "") ?? trouverVille(debut);
+    const v = trouverVille(sansReferences(a.titre ?? "")) ?? trouverVille(debut);
     if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
     else a.villeLabel = debut.match(/\b(Paris|Lyon)\b/i)?.[1];
   }
 }
 
+// Un nombre isolé dans une URL peut être une référence, même s’il correspond
+// à un vrai code postal. Seuls les champs explicitement nommés font foi.
+function codePostalDuLien(lien: URL, chemin: string): string | undefined {
+  const codes = new Set<string>();
+  lien.searchParams.forEach((valeur, cle) => {
+    if (/^(?:cp|codepostal|postalcode|zip|zipcode)$/i.test(cle.replace(/[-_]/g, "")) && /^\d{5}$/.test(valeur)) {
+      codes.add(valeur);
+    }
+  });
+  const motif = /\b(?:cp|code\s*postal|postal\s*code|zip(?:\s*code)?)[\s:=]+(\d{5})\b/gi;
+  for (const m of Array.from(chemin.matchAll(motif))) codes.add(m[1]);
+  return codes.size === 1 ? Array.from(codes)[0] : undefined;
+}
+
 /** Informations présentes dans le lien, même si le serveur refuse la page. */
 export function lireAdresse(url: string, a: AnnonceExtraite) {
-  let chemin: string;
-  try { chemin = decodeURIComponent(new URL(url).pathname).replace(/[/_+-]/g, " "); }
+  let lien: URL, chemin: string;
+  try {
+    lien = new URL(url);
+    chemin = decodeURIComponent(lien.pathname).replace(/[/_+-]/g, " ");
+  }
   catch { return; }
   const plat = sansAccent(chemin);
   a.type ??= typeBien(plat);
   a.pieces ??= mesure((plat.match(/\b(\d{1,2})\s*pieces?\b/) ?? plat.match(/\b[tf]\s?(\d{1,2})\b/))?.[1], 1, 30);
   a.surface ??= mesure(plat.match(/\b(\d{1,4}(?:[.,]\d+)?)\s*m[²2]/)?.[1], 6, 2000);
   a.prix ??= mesure(plat.match(/\b(\d{5,8})\s*(?:euros?|eur|€)/)?.[1], 5000, 50_000_000);
-  localiser(a, "", plat.match(/\b(\d{5})\b(?!\s*(?:eur|€))/)?.[1]);
-  if (!a.villeKey) {
-    const v = trouverVille(chemin);
+  // Ne pas laisser trouverVille réinterpréter un identifiant comme « 75012 ».
+  const lieu = chemin.replace(/\b\d{5}\b/g, " ");
+  if (!a.villeLabel && !a.villeKey) {
+    const v = trouverVille(lieu);
     if (v) { a.villeKey = v.key; a.villeLabel = v.label; }
-    else a.villeLabel ||= chemin.match(/\b(paris|lyon)\b/i)?.[1];
+    else a.villeLabel = lieu.match(/\b(paris|lyon)\b/i)?.[1];
   }
+  if (a.codePostal) return;
+  const cp = codePostalDuLien(lien, chemin);
+  if (!cp) return;
+  // Les données de la fiche priment sur un filtre de recherche dans le lien.
+  const arrondissement = villeParCodePostal(cp);
+  if (a.villeLabel && arrondissement &&
+      sansAccent(a.villeLabel) !== arrondissement.key.split("-")[0] &&
+      a.villeKey !== arrondissement.key) return;
+  if (a.villeKey && /^(paris|lyon|marseille)-\d+$/.test(a.villeKey) && arrondissement?.key !== a.villeKey) return;
+  localiser(a, "", cp);
 }
 
 export function pageHorsAnnonce(titre: string) {

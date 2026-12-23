@@ -120,3 +120,55 @@ test("Une page de résultats dont le titre est au singulier ne suffit pas", () =
   const a = parseAnnonce("<h1>Appartement à vendre Nantes</h1><main>112 annonces immobilières <p>T2 35 m² 168 000 €</p></main>", "");
   assert.equal(annonceExploitable(a), false);
 });
+
+const bellesDemeures = "https://www.bellesdemeures.com/annonces/vente/tt-2-tb-1-pl-48254/288060191/?geoId=AD08FR31096&postalCode=75015";
+
+test("Belles Demeures, le paramètre postalCode complète Paris 15e sans reprendre pl-48254", async () => {
+  const contenu = "Appartement à vendre à Paris 15ème | 1 248 000 € | 5 Pièces | 106,06 m². Charges : 275€/mois.";
+  const a = parseAnnonce(`<title>${contenu}</title>`, bellesDemeures);
+  assert.deepEqual([a.codePostal, a.villeKey, a.prix, a.surface, a.pieces], ["75015", "paris-15", 1248000, 106.06, 5]);
+  const req = new NextRequest("https://www.toutlmnp.fr/api/annonce", { method: "POST",
+    body: JSON.stringify({ url: bellesDemeures, contenu }) });
+  const data = await (await POST(req)).json();
+  assert.equal(data.annonce.codePostal, "75015");
+  assert.equal(data.champs.chargesCopro, "3300");
+  assert.equal(data.champs.loyer, "2860");
+});
+
+test("Sur tous les portails, ni les références ni les paramètres de suivi ne localisent le bien", () => {
+  for (const domaine of ["seloger.com", "pap.fr", "bellesdemeures.com", "agence.example"]) {
+    for (const id of ["pl-48254", "ref_75018", "69002", "id/13001", "lot%2D75009", "75012.htm"]) {
+      const url = `https://www.${domaine}/vente/${id}/288060191/?geoId=75011&tracking=13002#75015`;
+      const a: AnnonceExtraite = { url, source: domaine };
+      lireAdresse(url, a);
+      assert.equal(a.codePostal, undefined, url);
+      assert.equal(a.villeKey, undefined, url);
+      assert.equal(a.villeLabel, undefined, url);
+    }
+  }
+});
+
+test("Les codes postaux nommés sont utilisables, les paramètres ambigus sont ignorés", () => {
+  for (const fin of ["?code_postal=69003", "?postalCode=69003", "?zipCode=69003", "?CP=69003", "/code-postal-69003"]) {
+    const a = parseAnnonce("T3 52 m² 220 000 €", "https://agence.example/id-75012" + fin);
+    assert.deepEqual([a.codePostal, a.villeKey], ["69003", "lyon-3"], fin);
+  }
+  for (const fin of ["?cp=75015&postalCode=69003", "?cp=75015-75016", "?cp=123456", "?cp=75015&cp=69003"]) {
+    const a = parseAnnonce("T3 52 m² 220 000 €", "https://agence.example/48254" + fin);
+    assert.equal(a.codePostal, undefined, fin);
+    assert.equal(a.villeKey, undefined, fin);
+  }
+});
+
+test("Le texte et les champs structurés priment sur les filtres de l’URL", () => {
+  const lien = "https://agence.example/annonce/ref-69002?postalCode=75015";
+  const struct = jsonLd({ "@type": "Apartment", address: { addressLocality: "Nantes", postalCode: "44000" } });
+  for (const contenu of [struct, "Référence 75012. Nantes (44000) 45 m² 150 000 €",
+      "Appartement à Nantes 44000 45 m² 150 000 € " + lien]) {
+    const a = parseAnnonce(contenu, lien);
+    assert.deepEqual([a.villeKey, a.codePostal], ["nantes", "44000"]);
+  }
+  const autre = parseAnnonce("Réf. 69002 Appartement à Paris 18e 45 m² 270 000 €", lien);
+  assert.equal(autre.villeKey, "paris-18");
+  assert.equal(autre.codePostal, undefined);
+});

@@ -101,7 +101,7 @@ export async function lireAnnonceIA(contenu: string, url: string, source: string
       system: CONSIGNE,
       messages: [{
         role: "user",
-        content: `Adresse de l'annonce : ${url}\n\nContenu de la page :\n\n${texte}`,
+        content: `Contenu de la page :\n\n${texte}`,
       }],
       output_config: { format: jsonSchemaOutputFormat(SCHEMA) },
     });

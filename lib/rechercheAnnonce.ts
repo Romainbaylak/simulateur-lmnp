@@ -65,7 +65,7 @@ export function verifierRecherche(reponse: Reponse, url: string, connue: Annonce
       (cp && !extrait.includes(cp))) return { etat: "contradiction" };
 
   const chemin: AnnonceExtraite = { source: connue.source, url };
-  lireAdresse(url, chemin);
+  lireAdresse(cible.url, chemin);
   for (const ref of [chemin, connue, preuve]) {
     const postal = ref.codePostal;
     if ((ref.prix && ref.prix !== prix) || (ref.surface && Math.abs(ref.surface - surface) > 0.5) ||
@@ -149,7 +149,7 @@ export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, ip
   const attente = enCours.get(cible.url);
   if (attente) return attente;
   const appel = async (): Promise<Recherche> => {
-    const cache = getCache({ namespace: "annonces-web-v2-" + modele });
+    const cache = getCache({ namespace: "annonces-web-v3-" + modele });
     const existant = await cache.get(cible.url) as Recherche | null;
     if (existant) return existant;
     const reservation = file.then(() => reserver(ip));

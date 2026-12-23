@@ -86,3 +86,18 @@ test("Charges et taxe uniquement avec un extrait explicite, loyer seulement hors
   assert.equal(pour("Loyer mensuel 790 € hors charges").loyerMensuel, 790);
   assert.equal(pour("Loyer mensuel 790 € charges comprises").loyerMensuel, undefined);
 });
+
+test("Une référence à cinq chiffres ne contredit plus la fiche exacte citée", () => {
+  const lien = "https://www.bellesdemeures.com/annonces/vente/tt-2-tb-1-pl-48254/288060191/?geoId=AD08FR31096&postalCode=75015";
+  const bien = { prix: 1248000, surface: 106.06, ville: "Paris 15e", codePostal: "75015",
+    extrait: "Appartement 5 pièces 106,06 m² Paris 15e (75015) 1 248 000 €" };
+  const citation = lien.split("?")[0];
+  const connue = { url: lien, source: "Belles Demeures" };
+  const rep = verifierRecherche(resultat(citation, bien), lien, connue);
+  assert.equal(rep.etat, "confirmee");
+  assert.deepEqual([rep.annonce?.codePostal, rep.annonce?.villeKey], ["75015", "paris-15"]);
+  assert.equal(verifierRecherche(resultat(citation, bien), lien, { ...connue, codePostal: "75018" }).etat, "contradiction");
+  assert.equal(verifierRecherche(resultat(citation.replace("288060191", "288060192"), bien), lien, connue).etat, "sans_source");
+  const agence = "https://www.orpi.com/vente/ref-69002/123456789";
+  assert.equal(verifierRecherche(resultat(agence, bien), agence, { url: agence, source: "Orpi" }).etat, "confirmee");
+});

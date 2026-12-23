@@ -34,6 +34,16 @@ export async function POST(req: NextRequest) {
   let portail = portailDe(url);
   let via = "colle";
   let annonce: AnnonceExtraite = { url, source: portail ?? "Texte collé" };
+  // La recherche web est partagée entre tous les liens d’une même fiche.
+  // Un filtre de recherche propre au visiteur ne doit pas influencer son cache.
+  function lireFiche(html: string) {
+    return { ...parseAnnonce(html, url.split("?")[0]), url };
+  }
+  function succes() {
+    const bien = { ...annonce };
+    lireAdresse(url, bien);
+    return NextResponse.json({ ok: true, portail, via, recherche, annonce: bien, ...completerAnnonce(bien) });
+  }
   function echec(motif: string, message: string) {
     lireAdresse(url, annonce);
     const partielle = annonce.prix || annonce.villeLabel || annonce.surface || annonce.pieces || annonce.type ? annonce : null;
@@ -41,7 +51,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (contenu) {
-    annonce = parseAnnonce(contenu, url);
+    annonce = lireFiche(contenu);
     if (!portail) annonce.source = "Texte collé";
   } else {
     via = "direct";
@@ -49,7 +59,7 @@ export async function POST(req: NextRequest) {
     if (lecture.ok) {
       url = lecture.url;
       portail = portailDe(url);
-      annonce = parseAnnonce(lecture.html, url);
+      annonce = lireFiche(lecture.html);
       if (pageHorsAnnonce(annonce.titre ?? "") && !/captcha|just a moment|access denied|humain/i.test(annonce.titre ?? "")) {
         return echec("fiche", "Ouvrez la fiche d’un seul bien à vendre, puis copiez son lien.");
       }
@@ -62,7 +72,7 @@ export async function POST(req: NextRequest) {
     if (peutReessayer && relais?.includes("{url}")) {
       const rendu = await telechargerAnnonce(relais.replace("{url}", encodeURIComponent(url)));
       if (rendu.ok) {
-        const candidate = parseAnnonce(rendu.html, url);
+        const candidate = lireFiche(rendu.html);
         if (annonceExploitable(candidate) || !lecture.ok || !annonce.surface) {
           annonce = candidate;
           lecture = rendu;
@@ -76,7 +86,8 @@ export async function POST(req: NextRequest) {
       recherche = resultat.etat;
       if (resultat.annonce) {
         annonce = resultat.annonce;
-        return NextResponse.json({ ok: true, portail, via: "openai-web", recherche, annonce, ...completerAnnonce(annonce) });
+        via = "openai-web";
+        return succes();
       }
       // Aucune donnée proposée par une IA sans preuve ne passe au formulaire.
       if (recherche !== "configuration") {
@@ -111,5 +122,5 @@ export async function POST(req: NextRequest) {
       ? "Ajoutez le prix de vente en euros et les caractéristiques du bien au texte."
       : "La page ne fournit pas assez d’informations pour identifier le bien et son prix.");
   }
-  return NextResponse.json({ ok: true, portail, via, annonce, ...completerAnnonce(annonce) });
+  return succes();
 }
