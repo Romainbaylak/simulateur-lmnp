@@ -169,7 +169,7 @@ const consigneProgramme = `Ouvre directement l’URL du programme SeLoger Neuf f
 Première ligne : un objet JSON compact sans Markdown {"adresse":"commune, arrondissement et code postal tels qu'affichés","lots":["Appartement 2 pièces 310 000 € 42 m²","Studio 205 000 € 25 m²"]}. Remplace ces exemples par les lignes réelles du tableau de tous les types, jusqu'à 24 logements. Pour chaque lot indique ensemble type, pièces, prix total et surface habitable en m². Jamais de tarif de départ, de fourchette, de prix au m², de surface de terrasse ou d'autre programme. N'invente aucun chiffre.
 Deuxième ligne : cite obligatoirement la fiche du programme avec une citation web cliquable. Aucune autre source.`;
 
-export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle: string, delai: number): Promise<Recherche> {
+export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle: string, delai: number, essai?: { model: string; stats: Record<string, unknown> }): Promise<Recherche> {
   const cible = fichePublique(url);
   if (!cible) return { etat: "indisponible" };
   const programme = programmeNeuf(url);
@@ -183,7 +183,7 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
       method: "POST", cache: "no-store", signal, redirect: "error",
       headers: { Authorization: "Bearer " + cle, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: modele, store: false, instructions: instruction, input,
+        model: essai?.model ?? modele, store: false, instructions: instruction, input,
         include: ["web_search_call.action.sources"],
         reasoning: { effort: "low" }, max_output_tokens: 1200, max_tool_calls: 2,
         tools: [{ type: "web_search", search_context_size: "low", filters: { allowed_domains: [cible.domaine] } }],
@@ -196,7 +196,17 @@ export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle
       if (rep.status === 429) return { etat: "quota" };
       return { etat: rep.status === 400 || rep.status === 404 ? "requete" : "service" };
     }
-    return verifierRecherche(await rep.json(), url, connue);
+    const reponse = await rep.json();
+    if (essai) {
+      const sortie = (reponse.output ?? []) as Sortie[];
+      const texte = sortie.flatMap(o => o.content ?? []).map(c => c.text).join(" ");
+      Object.assign(essai.stats, { model: reponse.model, tokens: reponse.usage?.total_tokens,
+        types: sortie.filter(o => o.type === "web_search_call").map(o => o.action),
+        absent: /INTROUVABLE/i.test(texte), longueur: texte.length,
+        citations: sortie.flatMap(o => o.content ?? []).flatMap(c => c.annotations ?? []).map(c => c.url),
+      });
+    }
+    return verifierRecherche(reponse, url, connue);
   } catch { return { etat: signal.aborted ? "delai" : "service" }; }
 }
 

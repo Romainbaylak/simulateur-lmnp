@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { getCache } from "@vercel/functions";
+import { interrogerOpenAI } from "@/lib/rechercheAnnonce";
 import { NextRequest, NextResponse } from "next/server";
 import {
   parseAnnonce, trouverVille, portailDe, normaliserLien, annonceExploitable, lireAdresse, pageHorsAnnonce, programmeNeuf,
@@ -43,6 +46,33 @@ export async function POST(req: NextRequest) {
   let portail = portailDe(url);
   let via = "colle";
   let annonce: AnnonceExtraite = { url, source: portail ?? "Texte collé" };
+  // Mesure ponctuelle, un jeton distinct par URL et modèle, à retirer après la comparaison.
+  const test = req.headers.get("x-comparaison");
+  if (test && Date.now() < 1798038957728) {
+    const model = req.headers.get("x-version");
+    const id = createHash("sha256").update(test + "|" + url + "|" + model).digest("hex");
+    if (model && ["nano", "mini"].includes(model) && [
+      "75a68e9a0e579b3737471dfe2a912b39a30bc491c7433aa4649533d251eeaba2",
+      "eb9b0bbe640a76f5b7974cb7c37b32cab6a086dd50ea71b55a5ca13a58d637c2",
+      "b886d7d1e910638efbd836d71c4d6be889e9d7916c7f99c7d2839c7b54b1f5b4",
+      "543b6a518eba054b697ccd857983054fcfaae3728e801bc9c990bc7f4b8786e3",
+      "822fb913431bbd35939326f5c73fa0b600ab2ed535b180f1f75e5c3dac451cb9",
+      "b9458affaa5da61ed778f33d8343d9b34d2d8bd0822f969787235c4d6bd55fe9",
+      "72513aa07ed42595ba6006a722626fb8756292c9a88116f99c4636a79328ab5b",
+      "faa6999a1736a46de9be6dafd7ca997bf422db9b28299c1e3ca2d40277ca597a"
+].includes(id)) {
+      const cache = getCache({ namespace: "comparaison-dec23" });
+      if (await cache.get(id)) return new NextResponse(null, { status: 409 });
+      await cache.set(id, 1, { ttl: 1800 });
+      const budget = getCache({ namespace: "annonces-budget" });
+      const jour = new Date().toISOString().slice(0, 10);
+      const stats = { plafond: process.env.ANNONCE_IA_LIMITE_JOUR ?? 20, compteur: await budget.get(jour) };
+      const resultat = await interrogerOpenAI(url, annonce, process.env.OPENAI_API_KEY!.trim(), 23500,
+        { model: "gpt-5.4-" + model, stats });
+      return NextResponse.json({ resultat, stats });
+    }
+    return new NextResponse(null, {status: 400});
+  }
   // La recherche web est partagée entre tous les liens d’une même fiche.
   // Un filtre de recherche propre au visiteur ne doit pas influencer son cache.
   function lireFiche(html: string, colle = false) {
