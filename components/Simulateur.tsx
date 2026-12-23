@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
+import RevenusLocation from "./RevenusLocation";
+import { loyerSaisonnier, occupationValide } from "@/lib/revenusLocation";
 import EntreeSimulation from "./EntreeSimulation";
 import PopupPaiementUnite from "./PopupPaiementUnite";
 import PopupAmortLimite from "./PopupAmortLimite";
@@ -266,16 +268,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [selectedRegime, setSelectedRegime] = useState<"micro" | "reel" | null>(null);
   const [simulationValidated, setSimulationValidated] = useState(false);
 
-  const [loyerSlider, setLoyerSlider] = useState<number>(0);
   const [sliderMax, setSliderMax] = useState(10000);
   const [isSaisonnier, setIsSaisonnier] = useState(false);
   const [prixNuitee, setPrixNuitee] = useState("");
   const [tauxOccBas, setTauxOccBas] = useState("20");
   const [tauxOccMoyen, setTauxOccMoyen] = useState("35");
   const [tauxOccHaut, setTauxOccHaut] = useState("45");
-  const [resultatsTriple, setResultatsTriple] = useState<{
-    bas: Resultats | null; moyen: Resultats | null; haut: Resultats | null;
-  } | null>(null);
   const [showAmort, setShowAmort] = useState(false);
   const [amortPct, setAmortPct] = useState(85);
   const [connectorY, setConnectorY] = useState(63);
@@ -301,7 +299,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     { label: "Électricité", pct: 10, duree: 20 },
     { label: "Étanchéité", pct: 10, duree: 20 },
   ]);
-  const [resultats, setResultats] = useState<Resultats | null>(null);
   const [showResults, setShowResults] = useState(false);
 
   // ── Import d'annonce ──────────────────────────────────────────────────
@@ -316,13 +313,16 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [annoncePartielle, setAnnoncePartielle] = useState<AnnonceExtraite | null>(null);
   const [annonceLue, setAnnonceLue] = useState<AnnonceExtraite | null>(null);
   const [estimations, setEstimations] = useState<Estimation[]>([]);
-  const champsEstimes = useMemo(() => new Set<string>(estimations.map(e => e.champ)), [estimations]);
+  const estimationsActives = useMemo(() => isSaisonnier
+    ? estimations.filter(e => e.champ !== "loyer") : estimations, [estimations, isSaisonnier]);
+  const champsEstimes = useMemo(() => new Set<string>(estimationsActives.map(e => e.champ)), [estimationsActives]);
   const [showProfil, setShowProfil] = useState(false);
+  const lecture = useRef<AbortController | null>(null);
   const [showEstimees, setShowEstimees] = useState(false);
   // Empêche le recalcul automatique du notaire et des charges d'écraser les
   // montants estimés au moment où le prix arrive de l'annonce.
   const prixVientDeLAnnonce = useRef(false);
-  const [pendingAutoSimulate, setPendingAutoSimulate] = useState<Record<string, unknown> | null>(null);
+  const compterAuPremierCalcul = useRef(false);
   const [showPayPopup, setShowPayPopup] = useState(false);
   const [showSimLimite, setShowSimLimite] = useState(false);
   const [showAmortRequired, setShowAmortRequired] = useState(false);
@@ -341,9 +341,11 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
 
   // ── Persistance formulaire dans sessionStorage ────────────────────────────
   const FORM_KEY = "lmnp_form_draft";
+  const [brouillonLu, setBrouillonLu] = useState(false);
 
   useEffect(() => {
-    // Restauration au montage (back navigateur, rechargement)
+    // Attendre le premier rendu avec les données restaurées avant de les sauvegarder.
+    setBrouillonLu(true);
     try {
       // ?reset=1 : nouvelle simulation demandée depuis le header
       const params = new URLSearchParams(window.location.search);
@@ -357,12 +359,14 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       const raw = sessionStorage.getItem(FORM_KEY);
       if (!raw) return;
       const d = JSON.parse(raw);
-      if (d.form) setForm(d.form);
+      if (d.form) {
+        setForm(d.form);
+        prixVientDeLAnnonce.current = !!d.form.prix;
+      }
       // Le brouillon reste disponible en mode Manuel, l’accueil s’ouvre sur Annonce.
       if (d.annonceLue) {
         setAnnonceLue(d.annonceLue);
         setEstimations(d.estimations ?? []);
-        prixVientDeLAnnonce.current = true;
       }
       if (d.isSaisonnier != null) setIsSaisonnier(d.isSaisonnier);
       if (d.prixNuitee != null) setPrixNuitee(d.prixNuitee);
@@ -378,10 +382,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       if (d.composants?.length) setComposants(d.composants);
       if (d.selectedRegime != null) setSelectedRegime(d.selectedRegime);
 
-      // Ouverture depuis "Mes simulations" → déclenche l'auto-simulation via état intermédiaire
+      // Reprendre les valeurs sauvegardées sans décompter une nouvelle simulation.
       if (params.get("open") === "1") {
         setVueSaisie("formulaire");
-        setPendingAutoSimulate(d);
+        setShowResults(true);
+        onShowResults?.(true);
+        setSliderMax(Math.max(200, 2 * Number(d.form?.loyer || 1000)));
         const cleanUrl = new URL(window.location.href);
         cleanUrl.searchParams.delete("open");
         window.history.replaceState({}, "", cleanUrl.toString());
@@ -391,6 +397,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   }, []);
 
   useEffect(() => {
+    if (!brouillonLu) return;
     // Sauvegarde automatique à chaque changement
     try {
       sessionStorage.setItem(FORM_KEY, JSON.stringify({
@@ -400,49 +407,28 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         composants, selectedRegime, annonceLue, estimations,
       }));
     } catch { /* ignore */ }
-  }, [form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
+  }, [brouillonLu, form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
       amortPct, amortMode, amortDureeEnsemble,
       amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
       composants, selectedRegime, annonceLue, estimations]);
 
-  // Effet 2 : déclenché APRÈS le rendu avec le formulaire peuplé → calcule et affiche le bilan
-  useEffect(() => {
-    if (!pendingAutoSimulate) return;
-    const d = pendingAutoSimulate;
-    setPendingAutoSimulate(null);
-    const f = (d.form ?? {}) as FormState;
-    const aMode = (d.amortMode as "ensemble" | "composant") ?? "ensemble";
-    const aPct = (d.amortPct as number) ?? 0;
-    const aDurEns = (d.amortDureeEnsemble as number) ?? 20;
-    const aComps = (d.composants as { label: string; pct: number; duree: number }[]) ?? [];
-    const aMob = (d.amortDureeMobilier as number) ?? 10;
-    const aTrav = (d.amortDureeTravaux as number) ?? 20;
-    const aNotaire = (d.amortDureeNotaire as number) ?? 25;
-    if (d.isSaisonnier) {
-      const nuitee = parseFloat(d.prixNuitee as string) || 0;
-      const lBas   = nuitee * ((parseFloat(d.tauxOccBas   as string) || 0) / 100) * 365 / 12;
-      const lMoyen = nuitee * ((parseFloat(d.tauxOccMoyen as string) || 0) / 100) * 365 / 12;
-      const lHaut  = nuitee * ((parseFloat(d.tauxOccHaut  as string) || 0) / 100) * 365 / 12;
-      const rBas   = computeResultats(f, lBas,   aPct, aMode, aDurEns, aComps, true, aMob, aTrav, aNotaire);
-      const rMoyen = computeResultats(f, lMoyen, aPct, aMode, aDurEns, aComps, true, aMob, aTrav, aNotaire);
-      const rHaut  = computeResultats(f, lHaut,  aPct, aMode, aDurEns, aComps, true, aMob, aTrav, aNotaire);
-      setResultatsTriple({ bas: rBas, moyen: rMoyen, haut: rHaut });
-      setResultats(rMoyen);
-    } else {
-      const loyer = parseFloat((f as unknown as Record<string, string>).loyer) || 0;
-      setResultats(computeResultats(f, loyer, aPct, aMode, aDurEns, aComps, false, aMob, aTrav, aNotaire));
-    }
-    if (d.selectedRegime) setSelectedRegime(d.selectedRegime as "micro" | "reel" | null);
-    setShowResults(true);
-    onShowResults?.(true);
-    setTimeout(() => {
-      if (verdictRef.current) {
-        const top = verdictRef.current.getBoundingClientRect().top + window.scrollY - (document.querySelector("header")?.offsetHeight ?? 100) - 16;
-        window.scrollTo({ top, behavior: "smooth" });
-      }
-    }, 80);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingAutoSimulate]);
+  // Un seul calcul pour la saisie, les ajustements et les simulations rouvertes.
+  // Une saisie incomplète ne doit jamais afficher les chiffres du tarif précédent.
+  const formCalcul = useMemo(() => isSaisonnier ? { ...form, loyer: "", chargesLoyer: "0" } : form, [form, isSaisonnier]);
+  const { resultats, resultatsTriple } = useMemo(() => {
+    const vide = { resultats: null, resultatsTriple: null };
+    if (!showResults) return vide;
+    const calculer = (mensuel: number) => computeResultats(
+      formCalcul, mensuel, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants,
+      isSaisonnier, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
+    );
+    if (!isSaisonnier) return { resultats: calculer(Number(formCalcul.loyer) || 0), resultatsTriple: null };
+    if (!(Number(prixNuitee) > 0) || !occupationValide({ bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut })) return vide;
+    const scenario = (taux: string) => calculer(loyerSaisonnier(Number(prixNuitee), Number(taux)));
+    const triple = { bas: scenario(tauxOccBas), moyen: scenario(tauxOccMoyen), haut: scenario(tauxOccHaut) };
+    return { resultats: triple.moyen, resultatsTriple: triple };
+  }, [showResults, formCalcul, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
+      amortPct, amortMode, amortDureeEnsemble, composants, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire]);
 
   // Mesure précise de la position de la ligne Amortissements pour la flèche et le décalage du panneau droit
   useEffect(() => {
@@ -531,25 +517,19 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const diff = d.getDate() - day + (day === 0 ? -6 : 1);
     return new Date(d.setDate(diff)).toISOString().slice(0, 10);
   };
-  const resultsRef = useRef<HTMLDivElement>(null);
-  const verdictRef = useRef<HTMLDivElement>(null);
   const pdfButtonsRef = useRef<HTMLDivElement>(null);
   const amortContentRef = useRef<HTMLDivElement>(null);
   const validerRef = useRef<HTMLDivElement>(null);
 
   // Flags pour déclencher un scroll après le prochain rendu React
-  const scrollToResults = useRef(false);
   const scrollToValider = useRef(false);
   const scrollToPdf = useRef(false);
   const scrollToAmort = useRef(false);
 
   useEffect(() => {
-    if (scrollToResults.current) {
-      scrollToResults.current = false;
-      if (verdictRef.current) {
-        const top = verdictRef.current.getBoundingClientRect().top + window.scrollY - (document.querySelector("header")?.offsetHeight ?? 100) - 16;
-        window.scrollTo({ top, behavior: "smooth" });
-      }
+    if (resultats && compterAuPremierCalcul.current) {
+      compterAuPremierCalcul.current = false;
+      incrementSimDayCount();
     }
     if (scrollToPdf.current) {
       scrollToPdf.current = false;
@@ -608,56 +588,25 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form.prix]);
 
-  useEffect(() => {
-    const l = parseFloat(form.loyer) || 0;
-    if (l > 0) setLoyerSlider(l);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.loyer]);
-
-  const loyerSaisonnier = (nuitee: number, taux: number) => nuitee * (taux / 100) * 365 / 12;
-
-  // `formArg` permet de simuler sur un formulaire tout juste reconstruit,
-  // sans attendre que l'état React soit à jour (import d'annonce).
-  const handleSimuler = (formArg?: FormState) => {
-    const f = formArg ?? form;
-    if (annonceLue && (!(Number(f.prix) > 0) || (!isSaisonnier && !(Number(f.loyer) > 0)))) {
-      document.getElementById(Number(f.prix) > 0 ? "loyer-bien" : "prix-bien")?.focus();
+  const handleSimuler = (f: FormState = form) => {
+    if (!(Number(f.prix) > 0)) {
+      document.getElementById("prix-bien")?.focus();
       return;
     }
     if (isSimBlocked()) { setShowSimLimite(true); return; }
-    incrementSimDayCount();
-    if (!showResults && estimations.length > 0) setShowEstimees(true);
-    if (isSaisonnier) {
-      const nuitee = parseFloat(prixNuitee) || 0;
-      const lBas   = loyerSaisonnier(nuitee, parseFloat(tauxOccBas)   || 0);
-      const lMoyen = loyerSaisonnier(nuitee, parseFloat(tauxOccMoyen) || 0);
-      const lHaut  = loyerSaisonnier(nuitee, parseFloat(tauxOccHaut)  || 0);
-      const rBas   = computeResultats(f, lBas,   amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, true,  amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      const rMoyen = computeResultats(f, lMoyen, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, true,  amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      const rHaut  = computeResultats(f, lHaut,  amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, true,  amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      setResultatsTriple({ bas: rBas, moyen: rMoyen, haut: rHaut });
-      setResultats(rMoyen);
-      setShowResults(true);
-      onShowResults?.(true);
-      setSelectedRegime(null);
-      setSimulationValidated(false);
-      scrollToResults.current = true;
-    } else {
-      const loyerMensuel = formArg
-        ? (parseFloat(f.loyer) || 0)
-        : (loyerSlider > 0 ? loyerSlider : parseFloat(form.loyer) || 0);
-      const r = computeResultats(f, loyerMensuel, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, false, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      setResultats(r);
-      if (loyerMensuel > 0) {
-        setLoyerSlider(loyerMensuel);
-        setSliderMax(Math.max(loyerMensuel * 2, 200));
-      }
-      setShowResults(true);
-      onShowResults?.(true);
-      setSelectedRegime(null);
-      setSimulationValidated(false);
-      scrollToResults.current = true;
-    }
+    compterAuPremierCalcul.current = true;
+    setSliderMax(Math.max(200, 2 * Number(f.loyer || 1000)));
+    setShowResults(true);
+    onShowResults?.(true);
+    setSelectedRegime(null);
+    setSimulationValidated(false);
+    window.scrollTo({ top: 0 });
+  };
+
+  const modifierProjet = (ancre = "formulaire-bien") => {
+    setShowResults(false);
+    onShowResults?.(false);
+    requestAnimationFrame(() => document.getElementById(ancre)?.scrollIntoView({ block: "start" }));
   };
 
   /* ── Import d'une annonce ────────────────────────────────────────────── */
@@ -685,17 +634,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       entretienCourant: champs.entretienCourant ?? "",
       comptabilite: champs.comptabilite ?? "",
     }));
-    setLoyerSlider(loyer);
-    setSliderMax(loyer ? Math.max(loyer * 2, 200) : 10000);
     setIsSaisonnier(false);
     setPrixNuitee("");
     setShowResults(false);
-    setResultats(null);
-    setResultatsTriple(null);
     setSelectedRegime(null);
     setAnnonceLue(a);
     setEstimations(estims);
-    setVueSaisie("formulaire");
   };
 
   const lancerLectureAnnonce = async (contenu?: string) => {
@@ -704,7 +648,11 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     if (!url && !contenu) { setAnnonceErreur("Collez d’abord le lien de l’annonce."); return; }
     if (isSimBlocked()) { setShowSimLimite(true); return; }
 
+    const controleur = new AbortController();
+    lecture.current = controleur;
+    const delai = window.setTimeout(() => controleur.abort(), 32000);
     setAnnonceEnCours(true);
+    setShowProfil(true);
     setAnnonceErreur(null);
     setAnnoncePartielle(null);
     try {
@@ -712,10 +660,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, contenu: contenu ?? "" }),
-        signal: AbortSignal.timeout(32000),
+        signal: controleur.signal,
       });
       const data = await rep.json();
+      if (lecture.current !== controleur) return;
       if (!data?.ok) {
+        setShowProfil(false);
         setAnnonceErreur(data?.message ?? "L’annonce n’a pas pu être lue.");
         setAnnoncePartielle(data?.partielle ?? null);
         setMontrerColler(true);
@@ -724,12 +674,17 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       setMontrerColler(false);
       setAnnonceContenu("");
       remplirBien(data.annonce, data.champs, data.estimations);
-      setShowProfil(true);
     } catch {
+      if (lecture.current !== controleur) return;
+      setShowProfil(false);
       setMontrerColler(true);
       setAnnonceErreur("La lecture a échoué. Vous pouvez coller le texte de l’annonce ci-dessous.");
     } finally {
-      setAnnonceEnCours(false);
+      window.clearTimeout(delai);
+      if (lecture.current === controleur) {
+        lecture.current = null;
+        setAnnonceEnCours(false);
+      }
     }
   };
 
@@ -741,12 +696,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   }, [champsEstimes]);
 
   /** Le client a validé sa situation : on complète le formulaire et on simule. */
-  const validerProfil = (p: ProfilInvestisseur, simuler: boolean, loyer: string) => {
+  const validerProfil = (p: ProfilInvestisseur, simuler: boolean, saisonnier: boolean) => {
+    setIsSaisonnier(saisonnier);
     setShowProfil(false);
     profilModifie.current = true;
     const complet: FormState = {
       ...form,
-      loyer,
       apport: p.apport,
       duree: p.duree,
       taux: p.taux,
@@ -756,7 +711,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     };
     setForm(complet);
     setVueSaisie("formulaire");
-    if (!simuler) return;
+    if (!simuler) { modifierProjet(); return; }
     handleSimuler(complet);
   };
 
@@ -804,22 +759,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       setTimeout(() => setShowAmortRequired(false), 3000);
       return;
     }
-    if (isSaisonnier) {
-      const nuitee = parseFloat(prixNuitee) || 0;
-      const lBas   = loyerSaisonnier(nuitee, parseFloat(tauxOccBas)   || 0);
-      const lMoyen = loyerSaisonnier(nuitee, parseFloat(tauxOccMoyen) || 0);
-      const lHaut  = loyerSaisonnier(nuitee, parseFloat(tauxOccHaut)  || 0);
-      const rBas   = computeResultats(form, lBas,   amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, true,  amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      const rMoyen = computeResultats(form, lMoyen, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, true,  amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      const rHaut  = computeResultats(form, lHaut,  amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, true,  amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      setResultatsTriple({ bas: rBas, moyen: rMoyen, haut: rHaut });
-      setResultats(rMoyen);
-    } else {
-      const loyerMensuel = loyerSlider > 0 ? loyerSlider : parseFloat(form.loyer) || 0;
-      const r = computeResultats(form, loyerMensuel, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, false, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-      setResultats(r);
-      if (loyerMensuel > 0) setSliderMax(Math.max(loyerMensuel * 2, 200));
-    }
     setSimulationValidated(true);
     setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50);
   };
@@ -840,9 +779,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       : { label: "Rentabilité faible", bg: "#B03A2A", icon: "✗" }
     : null;
 
-  const loyerEffectif = loyerSlider > 0 ? loyerSlider : parseFloat(form.loyer) || 0;
-  const sliderMin = 40;
-
   // Inline amort display values (always reflect current state, not frozen resultats)
   const prixDisplay = parseFloat(form.prix) || 0;
   const valAmortDisplay = prixDisplay * amortPct / 100;
@@ -857,7 +793,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const redirectToRapport = () => {
     const sessionId = `pro_${Date.now()}`;
     sessionStorage.setItem("lmnp_simulation_data", JSON.stringify({
-      form,
+      form: formCalcul,
       amortPct,
       amortMode: amortMode ?? "ensemble",
       amortDureeEnsemble,
@@ -1156,7 +1092,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         <EntreeSimulation manuel={vueSaisie === "formulaire"} enCours={annonceEnCours}
           onAnnonce={repasserAuLien} onManuel={basculerManuel} />
       )}
-      <div className={`relative max-w-6xl mx-auto px-4 ${showResults ? (simulationValidated ? "pt-4 pb-16" : "py-16") : "-mt-28 pb-12"}`}>
+      <div className={`relative max-w-6xl mx-auto px-4 ${showResults ? "pt-5 md:pt-8 pb-16" : "-mt-28 pb-12"}`}>
 
         {/* ─── IMPORT D'ANNONCE ─── */}
         {vueSaisie === "url" && (
@@ -1229,7 +1165,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         )}
 
         {/* ─── FORM ─── */}
-        {!simulationValidated && vueSaisie === "formulaire" && <div className="rounded-xl p-4 sm:p-6 md:p-8 mb-6" style={sectionStyle}>
+        {!showResults && vueSaisie === "formulaire" && <div id="formulaire-bien" className="scroll-mt-24 md:scroll-mt-28 rounded-xl p-4 sm:p-6 md:p-8 mb-6" style={sectionStyle}>
 
           {/* Bandeau de l'annonce importée / retour au lien */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-5" style={{ borderBottom: "0.5px solid rgba(26,22,18,0.1)" }}>
@@ -1271,9 +1207,9 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
             </p>
           )}
 
-          {annonceLue && (!Number(form.prix) || (!isSaisonnier && !Number(form.loyer))) && (
+          {annonceLue && (!Number(form.prix)) && (
             <p role="status" className="mb-4 text-sm font-medium text-[#8A2E20]">
-              {!Number(form.prix) ? "Complétez le prix d’achat" : "Indiquez le loyer mensuel hors charges"} pour lancer la simulation.
+              Complétez le prix d’achat pour lancer la simulation.
             </p>
           )}
 
@@ -1287,7 +1223,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 Les champs encadrés en bleu sont des estimations.
                 Remplacez-les par vos chiffres dès que vous les avez.
               </p>
-              {estimations.length > 0 && (
+              {estimationsActives.length > 0 && (
                 <button onClick={() => setShowEstimees(true)}
                   className="text-[12.5px] font-bold underline whitespace-nowrap"
                   style={{ color: "#2A5C8A", background: "none", border: "none", cursor: "pointer", padding: 0 }}>
@@ -1307,7 +1243,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 <p className={LABEL} style={{ opacity: 1, color: "#1A1612", marginBottom: 0 }}>Bien &amp; Financement</p>
                 {/* Saisonnier button — mobile only, top-right of form */}
                 <button
-                  onClick={() => { const next = !isSaisonnier; setIsSaisonnier(next); setResultatsTriple(null); if (next) { updateField("loyer", ""); setLoyerSlider(0); } }}
+                  onClick={() => setIsSaisonnier(!isSaisonnier)}
                   className="lg:hidden flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-all"
                   style={{
                     background: isSaisonnier ? "rgba(26,82,122,0.1)" : "#F5F0E8",
@@ -1448,7 +1384,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div className="flex items-center justify-between" style={{ minHeight: 38 }}>
                 <p className={LABEL} style={{ opacity: 1, color: "#1A1612", marginBottom: 0 }}>Loyer</p>
                 <button
-                  onClick={() => { const next = !isSaisonnier; setIsSaisonnier(next); setResultatsTriple(null); if (next) { updateField("loyer", ""); setLoyerSlider(0); } }}
+                  onClick={() => setIsSaisonnier(!isSaisonnier)}
                   className="hidden lg:flex items-center gap-2 px-3.5 py-2 rounded-md text-sm font-medium transition-all"
                   style={{
                     background: isSaisonnier ? "rgba(26,82,122,0.1)" : "#F5F0E8",
@@ -1515,10 +1451,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                   <div className="flex flex-col">
                     <label className={LABEL} style={{ minHeight: "2.5em" }}>Loyer HC / mois (€)</label>
                     <input id="loyer-bien" type="number" value={form.loyer}
-                      onChange={e => {
-                        updateField("loyer", e.target.value);
-                        setLoyerSlider(parseFloat(e.target.value) || 0);
-                      }}
+                      onChange={e => updateField("loyer", e.target.value)}
                       onBlur={() => handleBlur("loyer")}
                       placeholder="Ex : 1 100" className={INPUT} style={styleChamp("loyer")} />
                     <p className="text-[10px] mt-1" style={{ color: "rgba(26,22,18,0.4)" }}>Hors charges locataire</p>
@@ -1738,7 +1671,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         </div>}
 
         {/* ─── BOUTON SIMULER ─── */}
-        {!simulationValidated && vueSaisie === "formulaire" && <div className="flex flex-wrap justify-end items-center gap-3 mb-10">
+        {!showResults && vueSaisie === "formulaire" && <div className="flex flex-wrap justify-end items-center gap-3 mb-10">
           {(() => {
             const remaining = Math.max(0, SIM_LIMIT - getSimDayCount());
             const blocked = isSimBlocked();
@@ -1760,18 +1693,24 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         </div>}
 
         {/* ─── RESULTS ─── */}
-        {/* Ancre invisible : le scroll atterrit ici, 24px au-dessus du bandeau */}
-        <div ref={resultsRef} style={{ scrollMarginTop: "72px" }} />
-        <div style={{ height: 8 }} />
+        {showResults && !simulationValidated && (
+          <RevenusLocation
+            bien={[form.villeLabel, Number(form.surface) > 0 && Number(form.surface).toLocaleString("fr-FR") + " m²",
+              formatEuro(Number(form.prix))].filter(Boolean).join(" · ")}
+            montant={isSaisonnier ? prixNuitee : form.loyer}
+            modifierMontant={v => isSaisonnier ? setPrixNuitee(v) : updateField("loyer", v)}
+            occupation={isSaisonnier ? { bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut } : undefined}
+            modifierOccupation={(cle, v) => ({ bas: setTauxOccBas, moyen: setTauxOccMoyen, haut: setTauxOccHaut })[cle](v)}
+            estime={champsEstimes.has("loyer")}
+            annonce={!!annonceLue?.loyerMensuel && annonceLue.loyerMensuel === Number(form.loyer)}
+            plafond={sliderMax}
+            nbEstimations={estimationsActives.length}
+            voirEstimations={() => setShowEstimees(true)}
+            modifierBien={() => modifierProjet()}
+          />
+        )}
         <div>
-          {showResults && (
-            !resultats ? (
-              <div className="rounded-xl p-12 text-center" style={cardStyle}>
-                <p className="text-lg font-light" style={{ color: "rgba(26,22,18,0.45)" }}>
-                  Renseignez le prix d&apos;achat et le loyer mensuel pour voir les résultats
-                </p>
-              </div>
-            ) : (
+          {showResults && resultats && (
               <>
               {simulationValidated ? (
               /* ─── PAGE FINALE ─── */
@@ -1792,7 +1731,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                   const tr   = parseFloat(form.travaux)          || 0;
                   const mob  = parseFloat(form.mobilier)         || 0;
                   const not  = parseFloat(form.notaire)          || 0;
-                  const loyer       = parseFloat(form.loyer)     || loyerEffectif || 0;
+                  const loyer       = parseFloat(form.loyer) || 0;
                   const chargesLoc  = parseFloat(form.chargesLoyer) || 0;
                   const taux        = parseFloat(form.taux)      || 0;
                   const duree       = form.duree                  || 20;
@@ -1908,7 +1847,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
 
                 {/* Verdict */}
                 {verdict && (
-                  <div ref={verdictRef} className="rounded-xl p-4 flex items-center gap-3" style={{ scrollMarginTop: "80px", background: verdict.bg, color: "#F5F0E8" }}>
+                  <div className="rounded-xl p-4 flex items-center gap-3" style={{ scrollMarginTop: "80px", background: verdict.bg, color: "#F5F0E8" }}>
                     <span className="text-2xl font-bold">{verdict.icon}</span>
                     <div>
                       <div className="font-bold text-xl">{verdict.label}</div>
@@ -2517,9 +2456,9 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               ) : (
               /* ─── SIMULATION ─── */
               <div className="space-y-5">
-                {/* Verdict */}
+                <h2 className="text-xl md:text-2xl tracking-tight font-semibold text-[#4E1F12]">Analyse de rentabilité</h2>
                 {verdict && (
-                  <div ref={verdictRef} className="rounded-xl p-4 flex items-center gap-3"
+                  <div className="rounded-xl p-4 flex items-center gap-3"
                     style={{ scrollMarginTop: "80px", background: verdict.bg, color: "#F5F0E8" }}>
                     <span className="text-2xl font-bold">{verdict.icon}</span>
                     <div>
@@ -2605,46 +2544,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                     </div>
                   </div>
                 </div>
-
-                {/* Loyer slider — location classique uniquement */}
-                {!isSaisonnier ? (
-                  <div className="rounded-xl px-4 py-2.5" style={cardStyle}>
-                    <div className="flex justify-between items-center mb-1.5">
-                      <span className="text-xs font-medium" style={{ color: "rgba(26,22,18,0.55)" }}>Ajuster le loyer</span>
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="number"
-                          value={loyerEffectif || ""}
-                          onChange={e => {
-                            const v = parseFloat(e.target.value) || 0;
-                            setLoyerSlider(v);
-                            updateField("loyer", e.target.value);
-                            if (showResults) {
-                              const r = computeResultats(form, v, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, false, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-                              setResultats(r);
-                            }
-                          }}
-                          className="w-20 text-right text-base font-semibold rounded-md px-2 py-0.5 focus:outline-none [appearance:none] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]"
-                          style={{ color: "#F5F0E8", background: "#C95B2A", border: "none" }}
-                        />
-                        <span className="text-sm font-medium" style={{ color: "#C95B2A" }}>/mois</span>
-                      </div>
-                    </div>
-                    <input type="range"
-                      min={sliderMin} max={sliderMax} step={1}
-                      value={parseFloat(form.loyer) || loyerSlider || 500}
-                      onChange={e => {
-                        const v = parseInt(e.target.value, 10);
-                        setLoyerSlider(v);
-                        updateField("loyer", v.toString());
-                        if (showResults) {
-                          const r = computeResultats(form, v, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants, false, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
-                          setResultats(r);
-                        }
-                      }}
-                      className="w-full" />
-                  </div>
-                ) : null}
 
                 {/* Comparaison régimes + choix */}
                 <div className="rounded-xl p-5" style={cardStyle}>
@@ -3512,7 +3411,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               </div>
               )}
               </>
-            )
           )}
         </div>
       </div>
@@ -3526,7 +3424,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         <PopupPaiementUnite
           onClose={() => setShowPayPopup(false)}
           simulationData={{
-            form,
+            form: formCalcul,
             amortPct,
             amortMode: amortMode ?? "ensemble",
             amortDureeEnsemble,
@@ -3545,35 +3443,43 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
           }}
         />
       )}
-      {showProfil && (
+      {/* Conserver les saisies si la lecture échoue et que le visiteur colle le texte. */}
+      {(showProfil || montrerColler) && (
         <PopupProfilInvestisseur
-          resume={annonceLue ? {
+          key={annonceUrl}
+          visible={showProfil}
+          resume={!annonceEnCours && annonceLue ? {
             titre: annonceLue.titre,
             prix: annonceLue.prix,
             surface: annonceLue.surface,
-            loyer: form.loyer,
-            loyerEstime: champsEstimes.has("loyer"),
             ville: annonceLue.villeLabel,
             source: annonceLue.source,
             sourceWeb: annonceLue.sourceWeb,
           } : undefined}
           onValider={validerProfil}
           onFermer={() => {
-            // L'annonce est déjà lue : on laisse le client finir au formulaire
+            // Une fois la lecture terminée, le formulaire reste accessible.
             setShowProfil(false);
-            if (annonceLue) setVueSaisie("formulaire");
+            if (lecture.current) {
+              lecture.current.abort();
+              lecture.current = null;
+              setAnnonceEnCours(false);
+            } else if (annonceLue) {
+              setVueSaisie("formulaire");
+              modifierProjet();
+            }
           }}
         />
       )}
       {showEstimees && (
         <PopupDonneesEstimees
-          estimations={estimations}
-          simulationDisponible={showResults}
+          estimations={estimationsActives}
+          simulationDisponible={!!resultats}
           onFermer={() => setShowEstimees(false)}
           onVerifier={() => {
             setShowEstimees(false);
             setShowAutresCharges(true);
-            document.getElementById("legende-estimations")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            modifierProjet("legende-estimations");
           }}
         />
       )}
@@ -3594,7 +3500,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
           isSignedIn={!!isSignedIn}
           plan={(currentPlan || "free") as Plan}
           userId={user?.id}
-          simulationData={{ form, amortPct, amortMode, amortDureeEnsemble, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire, composants, savedAt: Date.now(), isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut, resultatsTriple, resultats, selectedRegime }}
+          simulationData={{ form: formCalcul, amortPct, amortMode, amortDureeEnsemble, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire, composants, savedAt: Date.now(), isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut, resultatsTriple, resultats, selectedRegime }}
           onClose={() => setShowSauvegarder(false)}
           onSaved={() => setShowSauvegarder(false)}
         />

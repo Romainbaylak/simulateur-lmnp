@@ -12,8 +12,9 @@ type TMI = 0 | 11 | 30 | 41 | 45;
 
 interface Props {
   /** Résumé du bien repris de l'annonce, affiché en tête du popup. */
-  resume?: { titre?: string; prix?: number; surface?: number; loyer?: string; loyerEstime?: boolean; ville?: string; source?: string; sourceWeb?: string };
-  onValider: (p: ProfilInvestisseur, simuler: boolean, loyer: string) => void;
+  resume?: { titre?: string; prix?: number; surface?: number; ville?: string; source?: string; sourceWeb?: string };
+  visible: boolean;
+  onValider: (p: ProfilInvestisseur, simuler: boolean, saisonnier: boolean) => void;
   onFermer: () => void;
 }
 
@@ -23,11 +24,11 @@ const ETIQ = "block text-[13px] font-medium text-[#593827] mb-1";
 
 const fEuro = (v: number) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
 
-export default function PopupProfilInvestisseur({ resume, onValider, onFermer }: Props) {
+export default function PopupProfilInvestisseur({ resume, visible, onValider, onFermer }: Props) {
   const { user, isSignedIn } = useUser();
   const [p, setP] = useState<ProfilInvestisseur>(() => (!isSignedIn && lireProfilLocal()) || PROFIL_DEFAUT);
   const [email, setEmail] = useState(p.email ?? "");
-  const [loyer, setLoyer] = useState(resume?.loyer ?? "");
+  const [saisonnier, setSaisonnier] = useState<boolean | null>(null);
   const [etat, setEtat] = useState<"repos" | "envoi" | "ok" | "erreur">("repos");
   const modifie = useRef(false);
   const enCours = etat === "envoi";
@@ -56,46 +57,47 @@ export default function PopupProfilInvestisseur({ resume, onValider, onFermer }:
     setEtat(ok ? "ok" : "erreur");
   };
 
+  if (!visible) return null;
+  const bien = resume && [
+    resume.ville, resume.surface && `${resume.surface.toLocaleString("fr-FR")} m²`,
+    resume.prix && fEuro(resume.prix),
+  ].filter(Boolean).join(" · ");
+
   return (
     <FenetreSimulation titreId="titre-profil" onFermer={onFermer}>
+      {saisonnier === null ? (
+        <div className="p-6 sm:p-8 text-[#4E1F12]">
+          <h2 id="titre-profil" className="text-2xl font-semibold tracking-tight pr-6">Quel type de location&nbsp;?</h2>
+          <div className="grid gap-3 mt-5">
+            {[false, true].map(courte => (
+              <button key={String(courte)} type="button" onClick={() => setSaisonnier(courte)}
+                className="group flex items-center gap-3 sm:gap-4 text-left bg-[#FFFCF7] p-4 rounded-2xl border border-[#4E1F12]/15 hover:border-[#C95B2A] focus-visible:outline-[#C95B2A] transition-colors">
+                <span className="grid place-items-center shrink-0 rounded-xl w-11 h-11 bg-[#FAE6D8] text-[#A74318] group-hover:bg-[#C25424] group-hover:text-white transition-colors">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    {courte ? <path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5" />
+                      : <path d="m2 11 10-8 10 8M5 9v11h5v-7h4v7h5V9" />}
+                  </svg>
+                </span>
+                <span className="flex-1 font-semibold text-base sm:text-lg">{courte ? "Location saisonnière" : "Location longue durée"}</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+              </button>
+            ))}
+          </div>
+          <p role="status" className="text-sm text-[#706055] text-center mt-5">{resume ? bien : "Lecture de l’annonce…"}</p>
+        </div>
+      ) : (
         <div className="p-5 md:p-7">
-          <h2 id="titre-profil" className="text-[22px] font-semibold tracking-tight text-[#4E1F12] mb-4">Votre situation</h2>
-
-          {/* Rappel du bien lu dans l'annonce */}
-          {resume && (resume.prix || resume.titre) && (
-            <div className="rounded-xl px-4 py-3 mb-4" style={{ background: "rgba(26,122,82,0.07)", border: "1px solid rgba(26,122,82,0.22)" }}>
-              <div className="flex items-start gap-2.5">
-                <span className="flex-shrink-0 text-[13px] mt-0.5" style={{ color: "#1A7A52" }}>✓</span>
-                <div className="min-w-0">
-                  <div className="text-[12px] font-bold" style={{ color: "#1A7A52" }}>
-                    Annonce importée{resume.source ? ` · ${resume.source}` : ""}
-                  </div>
-                  <div className="text-[13px] mt-0.5" style={{ color: "rgba(26,22,18,0.75)", lineHeight: 1.5 }}>
-                    {[
-                      resume.prix ? fEuro(resume.prix) : null,
-                      resume.surface ? `${resume.surface} m²` : null,
-                      resume.ville || null,
-
-                    ].filter(Boolean).join(" · ")}
-                  </div>
-                  {resume.loyer && <p className={`text-[13px] ${resume.loyerEstime ? "text-[#215887] font-semibold" : ""}`}>
-                    {resume.loyerEstime ? "Loyer estimé" : "Loyer"} {fEuro(Number(resume.loyer))}/mois
-                  </p>}
-                  {resume.sourceWeb && <a className="text-xs underline underline-offset-2" href={resume.sourceWeb} target="_blank" rel="noopener noreferrer">
-                    Vérifier l’annonce {resume.source} retrouvée par OpenAI
-                  </a>}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {!resume?.loyer && (
-            <label className="block mb-3">
-              <span className={ETIQ}>Loyer mensuel hors charges (€)</span>
-              <input type="number" min="1" value={loyer} onChange={e => setLoyer(e.target.value)}
-                placeholder="À compléter pour lancer la simulation" className={CHAMP} style={CHAMP_STYLE} />
-            </label>
-          )}
+          <button type="button" disabled={enCours} onClick={() => setSaisonnier(null)}
+            className="text-sm text-[#93411F] font-medium mb-3 hover:underline">
+            ← {saisonnier ? "Location saisonnière" : "Location longue durée"}
+          </button>
+          <h2 id="titre-profil" className="text-2xl font-semibold tracking-tight text-[#4E1F12]">Votre situation</h2>
+          <div role="status" className="text-sm text-[#68584D] mt-1 mb-5">
+            {resume ? bien : "Lecture de l’annonce…"}
+            {resume?.sourceWeb && <a className="block w-fit mt-1 text-xs underline underline-offset-2" href={resume.sourceWeb} target="_blank" rel="noopener noreferrer">
+              Vérifier l’annonce {resume.source} retrouvée par OpenAI
+            </a>}
+          </div>
 
           <form onSubmit={e => { e.preventDefault(); enregistrer(); }}>
           <fieldset disabled={enCours} className="space-y-3">
@@ -148,21 +150,18 @@ export default function PopupProfilInvestisseur({ resume, onValider, onFermer }:
               </div>
             </div>
 
-            {/* Gestion locative */}
-            <div>
-              <label htmlFor="profil-gestionLocativePct" className={ETIQ}>Gestion locative (% des loyers)</label>
-              <input type="number" step="0.5" id="profil-gestionLocativePct" min="0" value={p.gestionLocativePct}
-                onChange={e => maj("gestionLocativePct", e.target.value)}
-                placeholder="0 si vous gérez vous-même" className={CHAMP} style={CHAMP_STYLE} />
-            </div>
-            <div className="border-t border-[#4E1F12]/15 pt-3">
+            <div className="rounded-2xl bg-[#E1ECE3] border border-[#206646]/20 px-4 py-3 text-[#194932]">
+              <div className="flex items-center gap-2 text-sm font-semibold mb-2">
+                <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5z"/></svg>
+                Pour mes prochaines simulations
+              </div>
               <div className="flex items-center gap-2 flex-wrap">
                 {!isSignedIn && (
                   <input type="email" aria-label="Votre e-mail (facultatif)" autoComplete="email" value={email}
                     onChange={e => { setEmail(e.target.value); setEtat("repos"); }}
-                    placeholder="E-mail (facultatif)" className={CHAMP + " flex-1 min-w-[145px]"} style={CHAMP_STYLE} />
+                    placeholder="E-mail (facultatif)" className={CHAMP + " flex-1 min-w-[130px] border border-[#206646]/20 bg-white"} />
                 )}
-                <button type="submit" className="py-2.5 px-4 rounded-lg text-sm font-semibold text-[#4E1F12] border border-[#4E1F12]/40 hover:bg-[#EDE7DC]">
+                <button type="submit" className="py-2.5 px-3 rounded-lg text-sm font-semibold text-white bg-[#1A6246] hover:bg-[#154B36]">
                   {enCours ? "Enregistrement…" : "Sauvegarder"}
                 </button>
               </div>
@@ -179,14 +178,15 @@ export default function PopupProfilInvestisseur({ resume, onValider, onFermer }:
           </fieldset>
           </form>
 
-          <button type="button" onClick={() => onValider(p, true, loyer)} disabled={enCours || !(Number(loyer) > 0)}
+          <button type="button" onClick={() => onValider(p, true, saisonnier)} disabled={enCours || !resume}
             className="mt-4 w-full py-3.5 rounded-xl text-base font-semibold bg-[#C25424] text-white hover:bg-[#A94319] disabled:opacity-50">
-            Lancer la simulation →
+            {resume ? "Lancer la simulation →" : "Lecture en cours…"}
           </button>
-          <button type="button" onClick={() => onValider(p, false, loyer)} disabled={enCours} className="mt-3 w-full text-sm font-medium underline underline-offset-2 text-[#4E1F12]">
+          <button type="button" onClick={() => onValider(p, false, saisonnier)} disabled={enCours || !resume} className="mt-3 w-full text-sm font-medium underline underline-offset-2 text-[#4E1F12]">
             Vérifier le formulaire prérempli
           </button>
         </div>
+      )}
     </FenetreSimulation>
   );
 }

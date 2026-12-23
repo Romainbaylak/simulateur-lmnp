@@ -27,7 +27,7 @@ export default function Home() {
             </a>}
           </div>
         </div>
-        <MobileHeader accueil={!resultsShown} simulerHref="/?reset=1#simulateur" />
+        <MobileHeader accueil simulerHref="/?reset=1#simulateur" />
       </header>
 
       <Simulateur onShowResults={setResultsShown} />

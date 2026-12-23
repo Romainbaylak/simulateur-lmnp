@@ -54,6 +54,11 @@ export default function MobileHeader({ simulerHref = "/#simulateur", accueil = f
       {/* ─── Dropdown nav (mobile) ─── */}
       {open && (
         <div className="md:hidden flex flex-col" style={{ backgroundColor: "#3a1509", borderTop: "1px solid rgba(245,240,232,0.1)" }}>
+          {accueil && (
+            <a href={simulerHref} className="px-6 py-4 text-sm font-medium border-b border-white/10 text-[#F5F0E8]">
+              Nouvelle simulation
+            </a>
+          )}
           {NAV_LINKS.map(l => (
             <Link key={l.href} href={l.href}
               onClick={() => setOpen(false)}
