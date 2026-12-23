@@ -19,7 +19,7 @@ export default function FenetreSimulation({ titreId, onFermer, children }: {
   }, []);
 
   return (
-    <dialog ref={ref} aria-labelledby={titreId} onCancel={onFermer}
+    <dialog ref={ref} aria-labelledby={titreId} onCancel={e => { e.preventDefault(); onFermer(); }}
       onClick={e => { if (e.target === e.currentTarget) onFermer(); }}
       className="m-auto w-[calc(100%-1.5rem)] max-w-lg max-h-[94dvh] rounded-2xl bg-transparent text-[#1A1612] shadow-2xl backdrop:bg-[#1A1612]/55 backdrop:backdrop-blur-sm">
       <div className="relative bg-[#F5F0E8]">

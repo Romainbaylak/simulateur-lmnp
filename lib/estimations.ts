@@ -95,13 +95,16 @@ export function estimerMobilier(pieces: number, surface: number): number {
   return Math.min(20000, 3500 + Math.max(0, p - 1) * 1500);
 }
 
-/** Loyer meublé mensuel de marché, à partir des données ville de l'observatoire. */
+/** Repères mensuels du meublé, arrondis à la dizaine comme le loyer retenu. */
+export function fourchetteLoyer(villeKey: string | undefined, type: "ap" | "ma", surface: number) {
+  const grille = villeKey && loyersData[villeKey]?.[type];
+  if (!grille || !Number.isFinite(surface) || surface <= 0) return null;
+  const mensuel = (prixM2: number) => Math.round(prixM2 * surface / 10) * 10;
+  return { bas: mensuel(grille.b), median: mensuel(grille.m), haut: mensuel(grille.h) };
+}
+
 export function estimerLoyer(villeKey: string | undefined, type: "ap" | "ma", surface: number): number | null {
-  if (!villeKey || surface <= 0) return null;
-  const v = loyersData[villeKey];
-  if (!v) return null;
-  const grille = type === "ma" ? v.ma : v.ap;
-  return Math.round(grille.m * surface / 10) * 10;
+  return fourchetteLoyer(villeKey, type, surface)?.median ?? null;
 }
 
 const fEuro = (v: number) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
+import MontantsEstimes from "./MontantsEstimes";
 import RevenusLocation from "./RevenusLocation";
 import { loyerSaisonnier, occupationValide } from "@/lib/revenusLocation";
 import EntreeSimulation from "./EntreeSimulation";
@@ -15,7 +16,7 @@ import PopupProfilInvestisseur from "./PopupProfilInvestisseur";
 import PopupDonneesEstimees from "./PopupDonneesEstimees";
 import { computeProjection } from "@/lib/computeResultats";
 import { lireBienPartage, tauxNotaire } from "@/lib/bienPartage";
-import type { AnnonceExtraite, Estimation } from "@/lib/estimations";
+import { fourchetteLoyer, type AnnonceExtraite, type Estimation } from "@/lib/estimations";
 import { chargerProfilCompte, lireProfilLocal, type ProfilInvestisseur } from "@/lib/profilInvestisseur";
 
 type TypeBien = "ap" | "ma";
@@ -323,8 +324,11 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [annoncePartielle, setAnnoncePartielle] = useState<AnnonceExtraite | null>(null);
   const [annonceLue, setAnnonceLue] = useState<AnnonceExtraite | null>(null);
   const [estimations, setEstimations] = useState<Estimation[]>([]);
-  const estimationsActives = useMemo(() => isSaisonnier
-    ? estimations.filter(e => e.champ !== "loyer") : estimations, [estimations, isSaisonnier]);
+  // Garder les références initiales pour pouvoir les rétablir, même après
+  // modification du projet ou restauration du brouillon.
+  const estimationsActives = useMemo(() => estimations.filter(e =>
+    !(isSaisonnier && e.champ === "loyer") && Number(form[e.champ]) === Number(e.valeur)
+  ), [estimations, isSaisonnier, form]);
   const champsEstimes = useMemo(() => new Set<string>(estimationsActives.map(e => e.champ)), [estimationsActives]);
   const [showProfil, setShowProfil] = useState(false);
   const lecture = useRef<AbortController | null>(null);
@@ -569,8 +573,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     }
     const stripped = typeof value === "string" ? stripLeadingZeros(value) : value;
     setForm(prev => ({ ...prev, [key]: stripped }));
-    // Dès que le client saisit lui-même un montant, il cesse d'être estimé
-    setEstimations(prev => prev.some(e => e.champ === key) ? prev.filter(e => e.champ !== key) : prev);
   }, []);
 
   const handleBlur = useCallback((field: keyof FormState) => {
@@ -585,7 +587,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     if (prix > 0) {
       const notaire = Math.round(prix * tauxNotaire(annonceLue));
       const chargesCopro = Math.round(prix * 0.01);
-      if (champsEstimes.has("notaire")) {
+      if (estimations.some(e => e.champ === "notaire")) {
         setEstimations(prev => prev.map(e => e.champ === "notaire"
           ? { ...e, valeur: String(notaire), affichage: notaire.toLocaleString("fr-FR") + " €" } : e));
       }
@@ -702,10 +704,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
 
   // Déplie le bloc « autres charges » quand il contient des montants estimés
   useEffect(() => {
-    if (["assurancePNO", "entretienCourant", "comptabilite", "gestionLocativePct"].some(c => champsEstimes.has(c))) {
+    if (estimations.some(e => ["assurancePNO", "entretienCourant", "comptabilite", "gestionLocativePct"].includes(e.champ))) {
       setShowAutresCharges(true);
     }
-  }, [champsEstimes]);
+  }, [estimations]);
 
   /** Le client a validé sa situation : on complète le formulaire et on simule. */
   const validerProfil = (p: ProfilInvestisseur, simuler: boolean, saisonnier: boolean) => {
@@ -1724,10 +1726,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
             estime={champsEstimes.has("loyer")}
             annonce={!!annonceLue?.loyerMensuel && annonceLue.loyerMensuel === Number(form.loyer)}
             plafond={sliderMax}
-            nbEstimations={estimationsActives.length}
-            voirEstimations={() => setShowEstimees(true)}
+            marche={isSaisonnier ? null : fourchetteLoyer(form.villeKey, form.type, Number(form.surface))}
             modifierBien={() => modifierProjet()}
           />
+        )}
+        {showResults && !simulationValidated && (
+          <MontantsEstimes estimations={estimations} valeurs={form} modifier={updateField} />
         )}
         <div>
           {showResults && resultats && (
