@@ -126,3 +126,14 @@ test("Lecture du titre décimal Belles Demeures avec formatage et citation en fi
   assert.equal(verifier("156,48 m²").annonce?.surface, 156.48);
   assert.equal(verifier("156,84 m²").etat, "contradiction");
 });
+
+test("Le titre cité de Belles Demeures fournit les chiffres sans double transcription", () => {
+  const cible = "https://www.bellesdemeures.com/annonces/vente/tt-2-tb-1-pl-48515/291336823/";
+  const rep = resultat(cible);
+  rep.output[1].content![0].text = "TITRE | Appartement de luxe / penthouse à vendre à Paris 16ème | 1 750 000 € | 6 Pièces | 156,48 m² - Belles Demeures\nFRAIS | Charges de copropriété 1200 €/an";
+  const connue = { source: "Belles Demeures", url: cible };
+  const a = verifierRecherche(rep, cible, connue).annonce;
+  assert.deepEqual([a?.prix, a?.surface, a?.villeKey, a?.chargesCoproMensuelles], [1750000, 156.48, "paris-16", 100]);
+  assert.equal(verifierRecherche(rep, cible, { ...connue, surface: 165 }).etat, "contradiction");
+  assert.equal(verifierRecherche(rep, cible.replace("291336823", "291336822"), connue).etat, "sans_source");
+});
