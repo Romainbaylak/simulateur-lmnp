@@ -61,7 +61,11 @@ test("Une seule requête payante pour les doublons, cache et quota avant envoi",
   const reponses = await Promise.all([recherche(url), recherche(url + "?tracking=secret")]);
   assert.ok(reponses.every(r => r.etat === "confirmee"));
   assert.equal((await recherche(url)).etat, "confirmee");
-  assert.equal((await recherche(url + "1")).etat, "limite");
+  const refus = await recherche(url + "1");
+  assert.equal(refus.etat, "limite");
+  assert.equal(refus.limite, "jour");
+  assert.ok(refus.reprise && refus.reprise > Date.now());
+  assert.equal((await recherche(url)).annonce?.prix, fiche.prix);
   assert.equal(requetes.length, 1);
   const body = JSON.parse(String(requetes[0].body));
   assert.equal(body.model, "gpt-5.4-nano");
@@ -182,4 +186,23 @@ test("La grille web est partagée entre lots, chaque lot exact conserve ses déc
   assert.equal((await chercher(fiche1)).annonce?.surface, 78.4);
   assert.equal((await chercher(fiche2)).annonce, undefined);
   assert.equal(appels, 1);
+});
+
+test("Une limite par visiteur ne prive pas les autres visiteurs de la recherche", async t => {
+  const env = process.env;
+  process.env = { ...env, OPENAI_API_KEY: "test-fictif", ANNONCE_IA_LIMITE_JOUR: "50" };
+  t.after(() => { process.env = env; });
+  let appels = 0;
+  t.mock.method(globalThis, "fetch", async (_u: string, opts: RequestInit) => {
+    appels++;
+    return Response.json(resultat(JSON.parse(String(opts.body)).input));
+  });
+  const chercher = (i: number, ip = "visiteur-a") => rechercherAnnonce(url + "3" + i, annonce, ip, 8000);
+  for (let i = 0; i < 6; i++) assert.equal((await chercher(i)).etat, "confirmee");
+  const refus = await chercher(6);
+  assert.equal(refus.limite, "visiteur");
+  assert.ok(refus.reprise && refus.reprise - Date.now() <= 600000);
+  assert.equal((await chercher(0)).annonce?.prix, fiche.prix);
+  assert.equal((await chercher(6, "visiteur-b")).etat, "confirmee");
+  assert.equal(appels, 7);
 });

@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { getCache } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 import {
   parseAnnonce, trouverVille, portailDe, normaliserLien, annonceExploitable, lireAdresse, pageHorsAnnonce, programmeNeuf,
@@ -21,30 +19,6 @@ function invalide(message: string) {
 
 export async function POST(req: NextRequest) {
   const debut = Date.now();
-  // Migration ponctuelle des relevés publics du diagnostic. Seul le fichier
-  // prévalidé à nonce aléatoire est accepté, sans formulaire ni clé côté client.
-  if (req.headers.get("content-type") === "application/x-releves") {
-    const texte = await req.text();
-    if (Date.now() > 1798038947307 ||
-        createHash("sha256").update(texte).digest("hex") !== "12af0bc95cce72612821423d929246cdfdfe10584b66b81bbb71e9d264815bc4") {
-      return new NextResponse(null, { status: 403 });
-    }
-    const { fiches } = JSON.parse(texte) as { fiches: { a: AnnonceExtraite; luLe: number }[] };
-    for (let i = 0; i < fiches.length; i += 8) {
-      await Promise.all(fiches.slice(i, i + 8).map(f => memoriserFiche(f.a, f.luLe)));
-    }
-    const budget = getCache({ namespace: "annonces-budget" });
-    const jour = new Date().toISOString().slice(0, 10);
-    const total = await budget.get(jour);
-    // Reclasser uniquement les sept recherches de la batterie de tests
-    // antérieure débitées aux clients, sans changer le plafond configuré.
-    const correction = "tests-deja-decomptes-" + jour;
-    if (jour === "2026-12-23" && total === 20 && !process.env.ANNONCE_IA_LIMITE_JOUR && !await budget.get(correction)) {
-      await budget.set(correction, 7, { ttl: 86400 });
-      await budget.set(jour, total - 7, { ttl: 86400 });
-    }
-    return NextResponse.json({ fiches: fiches.length, avant: total, apres: await budget.get(jour) });
-  }
   let recherche: Recherche["etat"] | undefined;
   let saisie: string, contenu: string;
   try {
