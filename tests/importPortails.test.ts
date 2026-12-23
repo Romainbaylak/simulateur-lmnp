@@ -72,3 +72,26 @@ test("Belles Demeures conserve l’adresse canonique avec www et la barre finale
   assert.equal(fichePublique(lien + "#partage")?.url, lien);
   assert.equal(fichePublique(lien.replace("www.", "").slice(0, -1))?.url, lien);
 });
+
+test("Une redirection suivie d’un refus conserve le portail et le lien final", async t => {
+  const { default: https } = await import("node:https");
+  const { Readable } = await import("node:stream");
+  const { EventEmitter } = await import("node:events");
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, OPENAI_API_KEY: "", ANNONCE_FETCH_URL: "" };
+  const court = "https://partage.example/fiche";
+  const final = "https://www.seloger.com/annonces/achat/appartement/nantes-44/123456789.htm";
+  t.mock.method(https, "get", (url: URL, options: unknown, recevoir: (res: unknown) => void) => {
+    recevoir(Object.assign(Readable.from([]), url.href === court
+      ? { statusCode: 302, headers: { location: final } } : { statusCode: 403, headers: {} }));
+    return new EventEmitter();
+  });
+  const rep = await POST(new NextRequest("https://www.toutlmnp.fr/api/annonce", {
+    method: "POST", body: JSON.stringify({ url: court }),
+  }));
+  const r = await rep.json();
+  assert.equal(r.portail, "SeLoger");
+  assert.equal(r.partielle.url, final);
+  assert.equal(r.recherche, "configuration");
+});

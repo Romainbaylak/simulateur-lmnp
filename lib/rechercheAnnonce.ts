@@ -2,12 +2,13 @@ import { getCache } from "@vercel/functions";
 import type { AnnonceExtraite } from "./estimations";
 import { lireAdresse, normaliserLien, pageHorsAnnonce, parseAnnonce, portailDe, programmeNeuf, trouverVille } from "./parseAnnonce";
 
-type Etat = "confirmee" | "choix" | "sans_source" | "incomplete" | "contradiction" | "limite" |
+type Etat = "format" | "tronquee" | "confirmee" | "choix" | "sans_source" | "incomplete" | "contradiction" | "limite" |
   "indisponible" | "auth" | "quota" | "service" | "delai" | "configuration" | "requete";
 export type Recherche = { etat: Etat; annonce?: AnnonceExtraite; lots?: AnnonceExtraite[] };
 type Sortie = {
   type: string;
   status?: string;
+  action?: { sources?: { type: string; url?: string }[] };
   content?: { type: string; text?: string; annotations?: { type: string; url?: string }[] }[];
 };
 type Reponse = { status?: string; output?: Sortie[] };
@@ -41,18 +42,23 @@ export function fichePublique(lien: string) {
 
 export function verifierRecherche(reponse: Reponse, url: string, connue: AnnonceExtraite): Recherche {
   const cible = fichePublique(url);
+  if (reponse.status === "incomplete") return { etat: "tronquee" };
   if (!cible || reponse.status !== "completed") return { etat: "incomplete" };
   const sortie = reponse.output ?? [];
   if (!sortie.some(o => o.type === "web_search_call" && o.status === "completed")) return { etat: "sans_source" };
   const blocs = sortie.filter(o => o.type === "message").flatMap(o => o.content ?? []).filter(c => c.type === "output_text");
   // L'URL écrite par le modèle ou demandée dans l'entrée ne fait pas foi.
-  // Exiger une citation de l'outil sur la fiche elle-même, sans autre source.
+  // Si le modèle omet la citation en fin de texte, seules les sources
+  // effectivement consultées par l’outil peuvent attester la fiche.
   const citations = blocs.flatMap(c => c.annotations ?? []).filter(c => c.type === "url_citation");
+  const sources = citations.length ? citations : sortie
+    .filter(o => o.type === "web_search_call" && o.status === "completed")
+    .flatMap(o => o.action?.sources ?? []);
   const programme = programmeNeuf(cible.url);
   // SeLoger Neuf publie le programme sous le nom de l’arrondissement.
   // Une citation du programme permet de proposer des choix, jamais de
   // choisir automatiquement le prix d’un lot.
-  if (!citations.length || !citations.every(c => {
+  if (!sources.length || !sources.every(c => {
     const source = c.url && fichePublique(c.url);
     if (!source) return false;
     return programme ? programmeNeuf(source.url)?.id === programme.id : source.url === cible.url;
@@ -60,10 +66,12 @@ export function verifierRecherche(reponse: Reponse, url: string, connue: Annonce
     return { etat: "sans_source" };
   }
   const texte = blocs.map(c => c.text).join("\n");
-  const ligne = texte.split("\n").find(l => l.trim().startsWith("{"));
-  if (!ligne || ligne.length > (programme ? 4500 : 1400)) return { etat: "incomplete" };
+  // Accepter les sauts de ligne et les balises Markdown autour d'un objet
+  // unique, y compris si la citation suit immédiatement l'accolade finale.
+  const ligne = texte.slice(texte.indexOf("{"), texte.lastIndexOf("}") + 1);
+  if (!ligne || ligne.length > (programme ? 4500 : 1400)) return { etat: "format" };
   let champs;
-  try { champs = JSON.parse(ligne); } catch { return { etat: "incomplete" }; }
+  try { champs = JSON.parse(ligne); } catch { return { etat: "format" }; }
   if (programme) {
     if (!Array.isArray(champs?.lots) || typeof champs?.adresse !== "string" ||
         champs.adresse.length > 120 || /[<>€]|https?:/i.test(champs.adresse)) return { etat: "incomplete" };
@@ -79,7 +87,11 @@ export function verifierRecherche(reponse: Reponse, url: string, connue: Annonce
     }
     return lots.length ? { etat: "choix", lots } : { etat: "incomplete" };
   }
-  const { prix, surface, ville, extrait, codePostal, frais } = champs ?? {};
+  const { ville, extrait, codePostal, frais } = champs ?? {};
+  const prix = typeof champs?.prix === "string" && /^[\d\s]+\s*€?$/.test(champs.prix)
+    ? Number(champs.prix.replace(/[\s€]/g, "")) : champs?.prix;
+  const surface = typeof champs?.surface === "string" && /^\d+(?:[,.]\d+)?(?:\s*m[²2])?$/.test(champs.surface)
+    ? parseFloat(champs.surface.replace(",", ".")) : champs?.surface;
   if (!Number.isInteger(prix) || prix < 5000 || prix > 50000000 ||
       !Number.isFinite(surface) || surface < 6 || surface > 2000 ||
       typeof ville !== "string" || !/^[A-Za-zÀ-ÖØ-öø-ÿŒœ][A-Za-zÀ-ÖØ-öø-ÿŒœ .’'0-9-]{1,70}$/.test(ville) ||
@@ -89,7 +101,7 @@ export function verifierRecherche(reponse: Reponse, url: string, connue: Annonce
   // Relire les chiffres dans les extraits avec l'analyseur local. Ne jamais
   // importer ici de rentabilité, de loyer estimé par le modèle ou de contact.
   const preuve = parseAnnonce(extrait.replace(/\bm(?:\^2|ètres? carrés?)\b/gi, "m²"), "");
-  const cp = typeof codePostal === "string" && /^\d{5}$/.test(codePostal) ? codePostal : undefined;
+  const cp = /^\d{5}$/.test(String(codePostal)) ? String(codePostal) : undefined;
   const commune = trouverVille(ville + " " + (cp ?? ""));
   const simple = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[-’'\s]+/g, " ");
   if (preuve.prix !== prix || preuve.surface !== surface ||
@@ -136,13 +148,17 @@ Deuxième ligne : cite obligatoirement la fiche du programme avec une citation w
 export async function interrogerOpenAI(url: string, connue: AnnonceExtraite, cle: string, delai: number): Promise<Recherche> {
   const cible = fichePublique(url);
   if (!cible) return { etat: "indisponible" };
+  const instruction = programmeNeuf(url) ? consigneProgramme : cible.domaine === "bellesdemeures.com"
+    ? consigne + "\nSur Belles Demeures, lis d'abord le titre de la fiche. Il précise commune ou arrondissement, prix, pièces et surface décimale. Garde la précision des centièmes. Si le code postal manque, mets null."
+    : consigne;
   const signal = AbortSignal.timeout(delai);
   try {
     const rep = await fetch("https://api.openai.com/v1/responses", {
       method: "POST", cache: "no-store", signal, redirect: "error",
       headers: { Authorization: "Bearer " + cle, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: modele, store: false, instructions: programmeNeuf(url) ? consigneProgramme : consigne, input: cible.url,
+        model: modele, store: false, instructions: instruction, input: cible.url,
+        include: ["web_search_call.action.sources"],
         reasoning: { effort: "low" }, max_output_tokens: 1200, max_tool_calls: 2,
         tools: [{ type: "web_search", search_context_size: "low", filters: { allowed_domains: [cible.domaine] } }],
         tool_choice: "required",
@@ -193,8 +209,8 @@ export async function rechercherAnnonce(url: string, connue: AnnonceExtraite, ip
     file = reservation.then(() => {}, () => {});
     if (!await reservation) return { etat: "limite" };
     const resultat = await interrogerOpenAI(url, connue, cle, delai);
-    if (["confirmee", "choix", "sans_source", "contradiction", "incomplete"].includes(resultat.etat)) {
-      await cache.set(cible.url, resultat, { ttl: resultat.annonce || resultat.lots ? 900 : 300, name: "fiche-annonce" });
+    if (["confirmee", "choix", "sans_source", "contradiction", "incomplete", "tronquee", "format"].includes(resultat.etat)) {
+      await cache.set(cible.url, resultat, { ttl: resultat.annonce || resultat.lots ? 900 : 120, name: "fiche-annonce" });
     }
     return resultat;
   };

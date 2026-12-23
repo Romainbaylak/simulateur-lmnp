@@ -667,7 +667,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       const data = await rep.json();
       if (lecture.current !== controleur) return;
       if (!data?.ok) {
-        setShowProfil(false);
+        setShowProfil(!!data?.lots?.length);
         setAnnonceErreur(data?.message ?? "L’annonce n’a pas pu être lue.");
         setAnnoncePartielle(data?.partielle ?? null);
         setLots(data?.lots ?? []);
@@ -1127,23 +1127,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div aria-live="polite">
                 {annonceEnCours && <p className="text-sm mt-4">Lecture de l’annonce en cours… Cela peut prendre quelques secondes.</p>}
                 {annonceErreur && <p role="alert" className="mt-4 text-sm text-[#8A2E20]">{annonceErreur}</p>}
-                {lots.length > 0 && (
-                  <div className="mt-3 grid gap-2 max-h-72 overflow-y-auto p-1" aria-label="Logements du programme">
-                    {lots.map(({ annonce, champs, estimations }, i) => (
-                      <button key={i} type="button" className="rounded-lg border border-[#1A704D] bg-white p-3 text-sm text-[#1A704D] hover:bg-[#EFF7F1]"
-                        onClick={() => {
-                          remplirBien(annonce, champs, estimations);
-                          setLots([]);
-                          setAnnonceErreur(null);
-                          setAnnonceContenu("");
-                          setMontrerColler(false);
-                          setShowProfil(true);
-                        }}>
-                        {annonce.villeLabel ?? annonce.codePostal} · {annonce.pieces === 1 ? "Studio" : annonce.pieces + " pièces"} · {annonce.surface?.toLocaleString("fr-FR")} m² · <strong>{annonce.prix?.toLocaleString("fr-FR")} €</strong>
-                      </button>
-                    ))}
-                  </div>
-                )}
                 {annoncePartielle && (
                   <p className="text-sm mt-2 text-[#4E1F12]">
                     Données récupérées · {[
@@ -3469,7 +3452,16 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         <PopupProfilInvestisseur
           key={annonceUrl}
           visible={showProfil}
-          resume={!annonceEnCours && annonceLue ? {
+          lots={lots.map(l => l.annonce)}
+          onChoisirLot={i => {
+            const lot = lots[i];
+            remplirBien(lot.annonce, lot.champs, lot.estimations);
+            setLots([]);
+            setAnnonceErreur(null);
+            setAnnonceContenu("");
+            setMontrerColler(false);
+          }}
+          resume={!annonceEnCours && !lots.length && annonceLue ? {
             titre: annonceLue.titre,
             prix: annonceLue.prix,
             surface: annonceLue.surface,
@@ -3481,7 +3473,11 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
           onFermer={() => {
             // Une fois la lecture terminée, le formulaire reste accessible.
             setShowProfil(false);
-            if (lecture.current) {
+            if (lots.length) {
+              setLots([]);
+              setMontrerColler(true);
+              setAnnonceErreur("Copiez uniquement la ligne de votre logement et sa ville.");
+            } else if (lecture.current) {
               lecture.current.abort();
               lecture.current = null;
               setAnnonceEnCours(false);

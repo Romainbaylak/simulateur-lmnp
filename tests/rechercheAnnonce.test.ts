@@ -101,3 +101,28 @@ test("Une référence à cinq chiffres ne contredit plus la fiche exacte citée"
   const agence = "https://www.orpi.com/vente/ref-69002/123456789";
   assert.equal(verifierRecherche(resultat(agence, bien), agence, { url: agence, source: "Orpi" }).etat, "confirmee");
 });
+
+test("Une source unique de l’outil atteste la fiche même si la citation manque dans la réponse", () => {
+  function web(sources: string[]) {
+    const rep = resultat("");
+    Object.assign(rep.output[0], { action: { sources: sources.map(url => ({ type: "url", url })) } });
+    return verifierRecherche(rep, url, annonce);
+  }
+  assert.equal(web([url]).etat, "confirmee");
+  assert.equal(web([url, url + "1"]).etat, "sans_source");
+  assert.equal(web([]).etat, "sans_source");
+});
+
+test("Lecture du titre décimal Belles Demeures avec formatage et citation en fin de ligne", () => {
+  const cible = "https://www.bellesdemeures.com/annonces/vente/tt-2-tb-1-pl-48515/291336823/";
+  const rep = resultat(cible);
+  const verifier = (surface: string) => {
+    rep.output[1].content![0].text = "```json\n" + JSON.stringify({
+      ville: "Paris 16ème", surface, prix: "1 750 000 €", codePostal: null,
+      extrait: "Appartement à vendre à Paris 16ème | 1 750 000 € | 6 pièces | 156,48 m²",
+    }, null, 2) + "\n``` [Source](" + cible + ")";
+    return verifierRecherche(rep, cible, { source: "Belles Demeures", url: cible });
+  };
+  assert.equal(verifier("156,48 m²").annonce?.surface, 156.48);
+  assert.equal(verifier("156,84 m²").etat, "contradiction");
+});

@@ -8,11 +8,15 @@ import {
   lireProfilLocal, sauvegarderProfil, chargerProfilCompte,
 } from "@/lib/profilInvestisseur";
 
+import type { AnnonceExtraite } from "@/lib/estimations";
+
 type TMI = 0 | 11 | 30 | 41 | 45;
 
 interface Props {
   /** Résumé du bien repris de l'annonce, affiché en tête du popup. */
   resume?: { titre?: string; prix?: number; surface?: number; ville?: string; source?: string; sourceWeb?: string };
+  lots: AnnonceExtraite[];
+  onChoisirLot: (index: number) => void;
   visible: boolean;
   onValider: (p: ProfilInvestisseur, simuler: boolean, saisonnier: boolean) => void;
   onFermer: () => void;
@@ -24,7 +28,7 @@ const ETIQ = "block text-[13px] font-medium text-[#593827] mb-1";
 
 const fEuro = (v: number) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
 
-export default function PopupProfilInvestisseur({ resume, visible, onValider, onFermer }: Props) {
+export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, visible, onValider, onFermer }: Props) {
   const { user, isSignedIn } = useUser();
   const [p, setP] = useState<ProfilInvestisseur>(() => (!isSignedIn && lireProfilLocal()) || PROFIL_DEFAUT);
   const [email, setEmail] = useState(p.email ?? "");
@@ -83,7 +87,7 @@ export default function PopupProfilInvestisseur({ resume, visible, onValider, on
               </button>
             ))}
           </div>
-          <p role="status" className="text-sm text-[#706055] text-center mt-5">{resume ? bien : "Lecture de l’annonce…"}</p>
+          <p role="status" className="text-sm text-[#706055] text-center mt-5">{lots.length ? "Choisissez ensuite votre logement dans le programme." : resume ? bien : "Lecture de l’annonce…"}</p>
         </div>
       ) : (
         <div className="p-5 md:p-7">
@@ -92,12 +96,25 @@ export default function PopupProfilInvestisseur({ resume, visible, onValider, on
             ← {saisonnier ? "Location saisonnière" : "Location longue durée"}
           </button>
           <h2 id="titre-profil" className="text-2xl font-semibold tracking-tight text-[#4E1F12]">Votre situation</h2>
-          <div role="status" className="text-sm text-[#68584D] mt-1 mb-5">
+          {lots.length ? (
+            <div className="my-4 rounded-xl bg-[#FAE6D8] p-3 text-sm text-[#4E1F12]">
+              <label htmlFor="lot-programme" className="block font-semibold mb-2">Quel logement avez-vous choisi ?</label>
+              <select id="lot-programme" className={CHAMP + " bg-white"} defaultValue=""
+                onChange={e => onChoisirLot(Number(e.target.value))}>
+                <option value="" disabled>Choisir parmi les lots retrouvés</option>
+                {lots.map((a, i) => <option key={i} value={i}>
+                  {a.pieces === 1 ? "Studio" : a.pieces + " pièces"} · {a.surface?.toLocaleString("fr-FR")} m² · {fEuro(a.prix!)}
+                </option>)}
+              </select>
+              <p className="text-xs mt-2">La fiche du programme indique des surfaces arrondies. Vérifiez le prix et la surface du lot.</p>
+              <button type="button" onClick={onFermer} className="underline mt-2">Mon logement manque, coller son descriptif</button>
+            </div>
+          ) : <div role="status" className="text-sm text-[#68584D] mt-1 mb-5">
             {resume ? bien : "Lecture de l’annonce…"}
             {resume?.sourceWeb && <a className="block w-fit mt-1 text-xs underline underline-offset-2" href={resume.sourceWeb} target="_blank" rel="noopener noreferrer">
               Vérifier l’annonce {resume.source} retrouvée par OpenAI
             </a>}
-          </div>
+          </div>}
 
           <form onSubmit={e => { e.preventDefault(); enregistrer(); }}>
           <fieldset disabled={enCours} className="space-y-3">
@@ -180,7 +197,7 @@ export default function PopupProfilInvestisseur({ resume, visible, onValider, on
 
           <button type="button" onClick={() => onValider(p, true, saisonnier)} disabled={enCours || !resume}
             className="mt-4 w-full py-3.5 rounded-xl text-base font-semibold bg-[#C25424] text-white hover:bg-[#A94319] disabled:opacity-50">
-            {resume ? "Lancer la simulation →" : "Lecture en cours…"}
+            {lots.length ? "Choisissez votre logement" : resume ? "Lancer la simulation →" : "Lecture en cours…"}
           </button>
           <button type="button" onClick={() => onValider(p, false, saisonnier)} disabled={enCours || !resume} className="mt-3 w-full text-sm font-medium underline underline-offset-2 text-[#4E1F12]">
             Vérifier le formulaire prérempli

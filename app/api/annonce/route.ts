@@ -64,13 +64,20 @@ export async function POST(req: NextRequest) {
     let lecture = await telechargerAnnonce(url);
     // Une redirection peut mener à une fiche protégée. Garder son identité
     // même en cas de refus, sans perdre le lot ou basculer vers un autre bien.
-    if (lecture.url && !programmeNeuf(url) && (!fichePublique(url) || fichePublique(lecture.url)?.url === fichePublique(url)?.url)) {
-      url = lecture.url;
-      portail = portailDe(url);
-      annonce = { url, source: portail ?? "Annonce" };
-    }
-    if (lecture.ok && fichePublique(url) && !programmeNeuf(url) && fichePublique(lecture.url)?.url !== fichePublique(url)?.url) {
-      return echec("fiche", "Le lien redirige vers une autre page. Copiez le texte du bien à vérifier.");
+    if (lecture.url && !programmeNeuf(url)) {
+      const origine = fichePublique(url);
+      const finale = fichePublique(lecture.url);
+      if (lecture.ok && origine && finale && origine.url !== finale.url && origine.domaine === finale.domaine) {
+        const ref = (lien: string) => new URL(lien).pathname.replace(/\/+$/, "").split("/").pop();
+        if (ref(origine.url) !== ref(finale.url)) {
+          return echec("fiche", "Le lien redirige vers une autre fiche. Copiez le texte du bien à vérifier.");
+        }
+      }
+      if (!origine || finale) {
+        url = lecture.url;
+        portail = portailDe(url);
+        annonce = { url, source: portail ?? "Annonce" };
+      }
     }
     if (lecture.ok) {
       annonce = lireFiche(lecture.html);
