@@ -11,6 +11,7 @@ import { allVillesList, loyersData } from "@/data/loyers";
 import type { AnnonceExtraite } from "./estimations";
 
 export const PORTAILS: { hote: RegExp; nom: string }[] = [
+  { hote: /(^|\.)selogerneuf\.com$/i, nom: "SeLoger Neuf" },
   { hote: /(^|\.)seloger\.com$/i, nom: "SeLoger" },
   { hote: /(^|\.)leboncoin\.fr$/i, nom: "Leboncoin" },
   { hote: /(^|\.)bienici\.com$/i, nom: "Bien'ici" },
@@ -209,6 +210,42 @@ function lireMeta($: CheerioAPI, a: AnnonceExtraite) {
   localiser(a, meta("addressLocality"), meta("postalCode"));
 }
 
+export function programmeNeuf(url: string) {
+  const lien = normaliserLien(url);
+  if (!lien || portailDe(lien.href) !== "SeLoger Neuf") return null;
+  const chemin = lien.pathname.match(/^\/annonces\/neuf\/programme\/[^/]+\/(\d{6,14})\/?$/i);
+  if (!chemin) return null;
+  const ids = lien.searchParams.getAll("unitId");
+  const lot = ids.length === 1 && /^\d{6,14}$/.test(ids[0]) ? ids[0] : null;
+  return { id: chemin[1], lot };
+}
+
+// Le prix du programme et les surfaces affichées dans la liste ne décrivent
+// pas forcément le logement choisi. Lire uniquement sa ligne dans le stock.
+function lireLot($: CheerioAPI, cible: NonNullable<ReturnType<typeof programmeNeuf>>, a: AnnonceExtraite) {
+  if (!cible.lot) return;
+  let programme;
+  try {
+    programme = JSON.parse($("#__NEXT_DATA__").first().text())?.props?.initialReduxState?.detailsAnnonce?.annonce;
+  } catch { return; }
+  if (String(programme?.programId) !== cible.id) return;
+  const lots = liste(programme.propertyTypes).map(objet).flatMap(g =>
+    liste(g.propertiesByType).map(objet).filter(l => String(l.id) === cible.lot)
+      .map(l => ({ l, typeId: g.propertyTypeId })));
+  if (lots.length !== 1) return;
+  const { l: lot, typeId } = lots[0];
+  const prix = mesure(lot.price, 5000, 50_000_000);
+  const surface = mesure(lot.livingArea, 6, 2000);
+  if (!prix || !surface) return;
+  a.prix = prix;
+  a.surface = surface;
+  a.pieces = mesure(lot.rooms, 1, 30);
+  a.type = typeId === 1 ? "ap" : typeId === 2 ? "ma" : undefined;
+  a.titre = chaine(programme.name).slice(0, 180);
+  const ville = programme.location?.city;
+  localiser(a, ville?.cityName, ville?.zipCode);
+}
+
 // État sérialisé par Next, Nuxt ou d'autres applications. Ne pas exécuter de JS.
 // On retient un seul objet, sans combiner les prix d'une liste de résultats.
 function lireEtatInitial($: CheerioAPI, a: AnnonceExtraite) {
@@ -230,7 +267,13 @@ function lireEtatInitial($: CheerioAPI, a: AnnonceExtraite) {
     const json = $(script).is('#__NEXT_DATA__, #__NUXT_DATA__, [type="application/json"]') ? contenu :
       contenu.match(/^(?:window\.)?__(?:INITIAL_STATE|PRELOADED_STATE|NUXT|APOLLO_STATE)__\s*=\s*([\s\S]*)/)?.[1];
     if (!json) continue;
-    try { visiter(JSON.parse(json.replace(/;$/, ""))); } catch { /* État non JSON */ }
+    try {
+      const etat = JSON.parse(json.replace(/;$/, ""));
+      // Les traductions et widgets Leboncoin peuvent contenir des clés "price".
+      const bien = a.source === "Leboncoin" && etat?.props?.pageProps?.ad;
+      if (bien) candidats.unshift(objet(bien));
+      else visiter(etat);
+    } catch { /* État non JSON */ }
   }
   for (const n of candidats) {
     const attributs: Objet = {};
@@ -375,6 +418,11 @@ export function parseAnnonce(html: string, url: string): AnnonceExtraite {
   const titre = $("title").first().text().trim();
   const h1 = $("h1").first().text().trim();
   if (pageHorsAnnonce(titre + " " + h1)) return { ...a, titre: titre + " " + h1 };
+  const programme = programmeNeuf(url);
+  if (programme) {
+    lireLot($, programme, a);
+    return a;
+  }
   // Parcourir le texte dans l’ordre du document, sans les menus, les scripts
   // ou les formulaires de financement. Ne pas modifier le DOM de la page.
   const contenu = $("main").first().get(0) ?? $("body").first().get(0) ?? $.root().get(0)!;

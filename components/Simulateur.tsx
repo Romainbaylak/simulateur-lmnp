@@ -310,6 +310,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [annonceErreur, setAnnonceErreur] = useState<string | null>(null);
   const [annonceContenu, setAnnonceContenu] = useState("");
   const [montrerColler, setMontrerColler] = useState(false);
+  const [lots, setLots] = useState<{ annonce: AnnonceExtraite; champs: Record<string, string>; estimations: Estimation[] }[]>([]);
   const [annoncePartielle, setAnnoncePartielle] = useState<AnnonceExtraite | null>(null);
   const [annonceLue, setAnnonceLue] = useState<AnnonceExtraite | null>(null);
   const [estimations, setEstimations] = useState<Estimation[]>([]);
@@ -573,7 +574,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     if (prixVientDeLAnnonce.current) { prixVientDeLAnnonce.current = false; return; }
     const prix = parseFloat(form.prix) || 0;
     if (prix > 0) {
-      const notaire = Math.round(prix * 0.075);
+      const notaire = Math.round(prix * (annonceLue?.source === "SeLoger Neuf" ? 0.025 : 0.075));
       const chargesCopro = Math.round(prix * 0.01);
       if (champsEstimes.has("notaire")) {
         setEstimations(prev => prev.map(e => e.champ === "notaire"
@@ -626,7 +627,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       villeLabel: a.villeLabel ?? "",
       travaux: "0", chargesLoyer: "0",
       mobilier: champs.mobilier ?? "0",
-      notaire: champs.notaire ?? (a.prix ? String(Math.round(a.prix * 0.075)) : ""),
+      notaire: champs.notaire ?? (a.prix ? String(Math.round(a.prix * (a.source === "SeLoger Neuf" ? 0.025 : 0.075))) : ""),
       loyer: loyer ? String(loyer) : "",
       chargesCopro: champs.chargesCopro ?? (a.chargesCoproMensuelles ? String(Math.round(a.chargesCoproMensuelles * 12)) : ""),
       taxeFonciere: champs.taxeFonciere ?? String(a.taxeFonciere ?? ""),
@@ -651,6 +652,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const controleur = new AbortController();
     lecture.current = controleur;
     const delai = window.setTimeout(() => controleur.abort(), 32000);
+    setLots([]);
     setAnnonceEnCours(true);
     setShowProfil(true);
     setAnnonceErreur(null);
@@ -668,7 +670,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         setShowProfil(false);
         setAnnonceErreur(data?.message ?? "L’annonce n’a pas pu être lue.");
         setAnnoncePartielle(data?.partielle ?? null);
-        setMontrerColler(true);
+        setLots(data?.lots ?? []);
+        setMontrerColler(!data?.lots?.length);
         return;
       }
       setMontrerColler(false);
@@ -722,6 +725,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     setVueSaisie("url");
     if (annonceLue) setAnnonceUrl("");
     window.scrollTo({ top: 0 });
+    setLots([]);
     setAnnonceContenu("");
     setMontrerColler(false);
     setAnnoncePartielle(null);
@@ -1101,7 +1105,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div className="flex flex-col md:flex-row gap-3">
                 <input type="url" inputMode="url" aria-label="Lien de l’annonce" autoComplete="url"
                   disabled={annonceEnCours} value={annonceUrl}
-                  onChange={e => { setAnnonceUrl(e.target.value); setAnnonceErreur(null); setAnnoncePartielle(null); setAnnonceContenu(""); setMontrerColler(false); }}
+                  onChange={e => { setAnnonceUrl(e.target.value); setLots([]); setAnnonceErreur(null); setAnnoncePartielle(null); setAnnonceContenu(""); setMontrerColler(false); }}
                   onKeyDown={e => { if (e.key === "Enter") lancerLectureAnnonce(); }}
                   placeholder="Collez le lien de l’annonce"
                   className="flex-1 min-w-0 px-4 md:px-5 py-4 text-base rounded-xl bg-[#F5F0E8] border border-[#4E1F12]/15 text-[#1A1612] placeholder:text-[#79675D] focus:outline-none focus:ring-2 focus:ring-[#C95B2A]"
@@ -1123,6 +1127,23 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div aria-live="polite">
                 {annonceEnCours && <p className="text-sm mt-4">Lecture de l’annonce en cours… Cela peut prendre quelques secondes.</p>}
                 {annonceErreur && <p role="alert" className="mt-4 text-sm text-[#8A2E20]">{annonceErreur}</p>}
+                {lots.length > 0 && (
+                  <div className="mt-3 grid gap-2 max-h-72 overflow-y-auto p-1" aria-label="Logements du programme">
+                    {lots.map(({ annonce, champs, estimations }, i) => (
+                      <button key={i} type="button" className="rounded-lg border border-[#1A704D] bg-white p-3 text-sm text-[#1A704D] hover:bg-[#EFF7F1]"
+                        onClick={() => {
+                          remplirBien(annonce, champs, estimations);
+                          setLots([]);
+                          setAnnonceErreur(null);
+                          setAnnonceContenu("");
+                          setMontrerColler(false);
+                          setShowProfil(true);
+                        }}>
+                        {annonce.villeLabel ?? annonce.codePostal} · {annonce.pieces === 1 ? "Studio" : annonce.pieces + " pièces"} · {annonce.surface?.toLocaleString("fr-FR")} m² · <strong>{annonce.prix?.toLocaleString("fr-FR")} €</strong>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {annoncePartielle && (
                   <p className="text-sm mt-2 text-[#4E1F12]">
                     Données récupérées · {[

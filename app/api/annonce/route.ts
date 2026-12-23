@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  parseAnnonce, portailDe, normaliserLien, annonceExploitable, lireAdresse, pageHorsAnnonce,
+  parseAnnonce, portailDe, normaliserLien, annonceExploitable, lireAdresse, pageHorsAnnonce, programmeNeuf,
 } from "@/lib/parseAnnonce";
 import { completerAnnonce, type AnnonceExtraite } from "@/lib/estimations";
 import { lireAnnonceIA } from "@/lib/lireAnnonceIA";
@@ -8,6 +8,7 @@ import { fichePublique, rechercherAnnonce, type Recherche } from "@/lib/recherch
 import { telechargerAnnonce } from "@/lib/telechargerAnnonce";
 
 export const runtime = "nodejs";
+export const preferredRegion = "cdg1";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
@@ -36,8 +37,10 @@ export async function POST(req: NextRequest) {
   let annonce: AnnonceExtraite = { url, source: portail ?? "Texte collé" };
   // La recherche web est partagée entre tous les liens d’une même fiche.
   // Un filtre de recherche propre au visiteur ne doit pas influencer son cache.
-  function lireFiche(html: string) {
-    return { ...parseAnnonce(html, url.split("?")[0]), url };
+  function lireFiche(html: string, colle = false) {
+    const lien = programmeNeuf(url) ? (colle ? "" : url) : url.split("?")[0];
+    const bien = parseAnnonce(html, lien);
+    return { ...bien, source: portail ?? bien.source, url };
   }
   function succes() {
     const bien = { ...annonce };
@@ -51,14 +54,25 @@ export async function POST(req: NextRequest) {
   }
 
   if (contenu) {
-    annonce = lireFiche(contenu);
+    if (programmeNeuf(url) && /à partir de|logements disponibles|(?:€[\s\S]*?){2}/i.test(contenu.replace(/€\s*\/\s*m[²2]/gi, ""))) {
+      return echec("lot", "Copiez seulement la ligne du logement choisi, avec son prix et sa surface.");
+    }
+    annonce = lireFiche(contenu, true);
     if (!portail) annonce.source = "Texte collé";
   } else {
     via = "direct";
     let lecture = await telechargerAnnonce(url);
-    if (lecture.ok) {
+    // Une redirection peut mener à une fiche protégée. Garder son identité
+    // même en cas de refus, sans perdre le lot ou basculer vers un autre bien.
+    if (lecture.url && !programmeNeuf(url) && (!fichePublique(url) || fichePublique(lecture.url)?.url === fichePublique(url)?.url)) {
       url = lecture.url;
       portail = portailDe(url);
+      annonce = { url, source: portail ?? "Annonce" };
+    }
+    if (lecture.ok && fichePublique(url) && !programmeNeuf(url) && fichePublique(lecture.url)?.url !== fichePublique(url)?.url) {
+      return echec("fiche", "Le lien redirige vers une autre page. Copiez le texte du bien à vérifier.");
+    }
+    if (lecture.ok) {
       annonce = lireFiche(lecture.html);
       if (pageHorsAnnonce(annonce.titre ?? "") && !/captcha|just a moment|access denied|humain/i.test(annonce.titre ?? "")) {
         return echec("fiche", "Ouvrez la fiche d’un seul bien à vendre, puis copiez son lien.");
@@ -84,6 +98,11 @@ export async function POST(req: NextRequest) {
       const ip = req.headers.get("x-vercel-forwarded-for") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "local";
       const resultat = await rechercherAnnonce(url, annonce, ip, Math.min(19000, 27500 - (Date.now() - debut)));
       recherche = resultat.etat;
+      if (resultat.lots?.length) {
+        const lots = resultat.lots.map(lot => ({ annonce: lot, ...completerAnnonce(lot) }));
+        return NextResponse.json({ ok: false, motif: "lot", portail, recherche, lots,
+          message: "Vérifiez et choisissez votre logement parmi les lots retrouvés sur la fiche du programme." });
+      }
       if (resultat.annonce) {
         annonce = resultat.annonce;
         via = "openai-web";
@@ -93,6 +112,7 @@ export async function POST(req: NextRequest) {
       if (recherche !== "configuration") {
         return echec("verification", recherche === "limite"
           ? "La limite de recherches automatiques est atteinte. Collez le texte de la fiche pour continuer."
+          : programmeNeuf(url) ? "Impossible d’identifier ce lot. Copiez sa ligne avec le prix, la surface et la ville."
           : "Impossible de confirmer le prix et la surface de cette annonce. Copiez les détails du bien ci-dessous.");
       }
     }
@@ -110,6 +130,9 @@ export async function POST(req: NextRequest) {
     contenu = lecture.html;
   }
 
+  if (programmeNeuf(url) && !(annonce.prix && annonce.surface)) {
+    return echec("lot", "Copiez la ligne de votre logement avec le prix, la surface et la ville.");
+  }
   if (!annonceExploitable(annonce) && !pageHorsAnnonce(annonce.titre ?? "")) {
     const ia = await lireAnnonceIA(contenu, url, annonce.source);
     if (ia && annonceExploitable(ia)) {

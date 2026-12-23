@@ -125,9 +125,10 @@ export function completerAnnonce(a: AnnonceExtraite): {
 
   // ── Postes toujours absents d'une annonce ────────────────────────────────
   if (prix > 0) {
-    const notaire = Math.round(prix * 0.075);
+    const neuf = a.source === "SeLoger Neuf";
+    const notaire = Math.round(prix * (neuf ? 0.025 : 0.075));
     pousser("notaire", "Frais de notaire", notaire, fEuro(notaire),
-      "7,5 % du prix d'achat, barème de l'ancien.");
+      neuf ? "2,5 % du prix dans le neuf, à confirmer auprès du notaire." : "7,5 % du prix d'achat, barème de l'ancien.");
   }
 
   if (a.chargesCoproMensuelles != null && a.chargesCoproMensuelles > 0) {

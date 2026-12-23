@@ -10,7 +10,7 @@ import { normaliserLien } from "./parseAnnonce";
 const MAX_OCTETS = 3_000_000;
 type Lecture =
   | { ok: true; html: string; url: string }
-  | { ok: false; motif: "bloque" | "http" | "contenu" | "delai" | "reseau" | "url"; statut?: number };
+  | { ok: false; motif: "bloque" | "http" | "contenu" | "delai" | "reseau" | "url"; statut?: number; url?: string };
 
 export function adressePublique(ip: string) {
   return ipaddr.isValid(ip) && ipaddr.parse(ip).range() === "unicast";
@@ -64,10 +64,12 @@ async function lireCorps(rep: http.IncomingMessage, signal: AbortSignal) {
 
 export async function telechargerAnnonce(lien: string): Promise<Lecture> {
   const signal = AbortSignal.timeout(9000);
+  let derniere: string | undefined;
   try {
     for (let i = 0; i <= 5; i++) {
       const url = normaliserLien(lien);
       if (!url) return { ok: false, motif: "url" };
+      derniere = url.href;
       const rep = await ouvrir(url, signal);
       const statut = rep.statusCode ?? 0;
       if ([301, 302, 303, 307, 308].includes(statut) && rep.headers.location) {
@@ -77,7 +79,7 @@ export async function telechargerAnnonce(lien: string): Promise<Lecture> {
       }
       if (statut < 200 || statut >= 300) {
         rep.destroy();
-        return { ok: false, motif: [401,403,406,429].includes(statut) ? "bloque" : "http", statut };
+        return { ok: false, url: derniere, motif: [401,403,406,429].includes(statut) ? "bloque" : "http", statut };
       }
       if (!/^(text\/(html|plain)|application\/xhtml\+xml)\b/i.test(rep.headers["content-type"] ?? "")) {
         rep.destroy();
@@ -88,6 +90,6 @@ export async function telechargerAnnonce(lien: string): Promise<Lecture> {
     return { ok: false, motif: "http" };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EPRIVATE") return { ok: false, motif: "url" };
-    return { ok: false, motif: signal.aborted ? "delai" : e instanceof RangeError ? "contenu" : "reseau" };
+    return { ok: false, url: derniere, motif: signal.aborted ? "delai" : e instanceof RangeError ? "contenu" : "reseau" };
   }
 }
