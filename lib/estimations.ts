@@ -88,13 +88,6 @@ export function estimerChargesCopro(prix: number, surface: number, type: "ap" | 
   return Math.round(prix * 0.01 / 10) * 10;
 }
 
-/** Mobilier à prévoir pour un meublé, selon le nombre de pièces. */
-export function estimerMobilier(pieces: number, surface: number): number {
-  const p = pieces > 0 ? pieces : surface > 0 ? Math.max(1, Math.round(surface / 25)) : 2;
-  // Équipement complet d'un LMNP : ~3 500 € la première pièce, puis ~1 500 €
-  return Math.min(20000, 3500 + Math.max(0, p - 1) * 1500);
-}
-
 /** Repères mensuels du meublé, arrondis à la dizaine comme le loyer retenu. */
 export function fourchetteLoyer(villeKey: string | undefined, type: "ap" | "ma", surface: number) {
   const grille = villeKey && loyersData[villeKey]?.[type];
@@ -122,7 +115,6 @@ export function completerAnnonce(a: AnnonceExtraite): {
   const type = a.type ?? "ap";
   const prix = a.prix ?? 0;
   const surface = a.surface ?? 0;
-  const pieces = a.pieces ?? 0;
 
   const pousser = (champ: ChampEstimable, libelle: string, valeur: number | string, affichage: string, methode: string) => {
     champs[champ] = String(valeur);
@@ -168,15 +160,9 @@ export function completerAnnonce(a: AnnonceExtraite): {
       `Loyer meublé médian à ${a.villeLabel ?? "cette commune"} (Observatoire des loyers), appliqué à ${surface} m².`);
   }
 
-  // ── Équipement et charges d'exploitation ─────────────────────────────────
-  const mob = estimerMobilier(pieces, surface);
-  pousser("mobilier", "Mobilier et équipement", mob, fEuro(mob),
-    `Budget d'ameublement complet pour ${pieces > 0 ? `${pieces} pièce${pieces > 1 ? "s" : ""}` : "ce bien"}.`);
-
-  pousser("assurancePNO", "Assurance propriétaire non occupant", "3", "3 % des loyers",
-    "Prime habituelle d'une PNO avec garantie loyers impayés.");
-  pousser("entretienCourant", "Entretien courant", "500", `${fEuro(500)}/an`,
-    "Provision usuelle pour petites réparations et remises en état.");
+  // Les budgets mobilier et entretien sont laissés à la saisie de l’investisseur.
+  pousser("assurancePNO", "Assurance PNO et loyers impayés", "3", "3 % des loyers",
+    "Assurance propriétaire non occupant et garantie loyers impayés, en pourcentage des loyers hors charges.");
   pousser("comptabilite", "Comptabilité LMNP", "600", `${fEuro(600)}/an`,
     "Honoraires d'un cabinet pour une déclaration au réel.");
 

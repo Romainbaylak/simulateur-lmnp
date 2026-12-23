@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
+import AnalyseRentabilite, { Indicateurs } from "./AnalyseRentabilite";
 import MontantsEstimes from "./MontantsEstimes";
 import RevenusLocation from "./RevenusLocation";
 import { loyerSaisonnier, occupationValide } from "@/lib/revenusLocation";
@@ -14,72 +15,10 @@ import { usePlan } from "./PlanBadge";
 import PopupSimLimite from "./PopupSimLimite";
 import PopupProfilInvestisseur from "./PopupProfilInvestisseur";
 import PopupDonneesEstimees from "./PopupDonneesEstimees";
-import { computeProjection } from "@/lib/computeResultats";
+import { computeProjection, computeResultats, type SimulationForm as FormState, type TMI } from "@/lib/computeResultats";
 import { lireBienPartage, tauxNotaire } from "@/lib/bienPartage";
 import { fourchetteLoyer, type AnnonceExtraite, type Estimation } from "@/lib/estimations";
 import { chargerProfilCompte, lireProfilLocal, type ProfilInvestisseur } from "@/lib/profilInvestisseur";
-
-type TypeBien = "ap" | "ma";
-type TMI = 0 | 11 | 30 | 41 | 45;
-
-interface FormState {
-  type: TypeBien;
-  surface: string;
-  villeKey: string;
-  villeLabel: string;
-  prix: string;
-  travaux: string;
-  mobilier: string;
-  notaire: string;
-  chargesCopro: string;
-  apport: string;
-  duree: number;
-  taux: string;
-  loyer: string;           // Loyer HC (hors charges locataire)
-  chargesLoyer: string;    // Charges récupérables sur locataire (neutrales, non dans rendement)
-  taxeFonciere: string;
-  tmi: TMI;
-  // Autres charges déductibles
-  assurancePNO: string;
-  gestionLocativePct: string;
-  entretienCourant: string;
-  comptabilite: string;
-  // Charge financière
-  assuranceEmprunteur: string;
-}
-
-interface Resultats {
-  investTotal: number;
-  montantCredit: number;
-  mensualite: number;
-  creditAnnuel: number;
-  interetsAnnee1: number;
-  chargesAnnuelles: number;
-  autresCharges: number;
-  assuranceEmprunteurAnnuel: number;
-  loyerAnnuel: number;
-  chargesLocatairesAnnuel: number;
-  recettesAnnuelles: number;
-  amortBien: number;
-  amortMobilier: number;
-  amortTravaux: number;
-  amortNotaire: number;
-  amortTotal: number;
-  chargesDeductibles: number;
-  resultatAvantAmort: number;
-  baseImposableReel: number;
-  impotReel: number;
-  impotReelMensuel: number;
-  amortAReporter: number;
-  cashflowReelMensuel: number;
-  baseBIC: number;
-  impotBIC: number;
-  cashflowBICMensuel: number;
-  rendementBrut: number;
-  rendementNet: number;
-  rendementNetReel: number;
-  rendementNetBIC: number;
-}
 
 function formatEuro(n: number, decimals = 0): string {
   return new Intl.NumberFormat("fr-FR", {
@@ -90,136 +29,11 @@ function formatEuro(n: number, decimals = 0): string {
 
 function formatPct(n: number): string { return n.toFixed(2) + " %"; }
 
-function calcMensualite(capital: number, tauxAnnuel: number, dureeAns: number): number {
-  if (capital <= 0 || tauxAnnuel <= 0) return capital / (dureeAns * 12);
-  const r = tauxAnnuel / 12;
-  const n = dureeAns * 12;
-  return capital * (r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-}
-
-function calcInteretsAnnee1(capital: number, tauxAnnuel: number, dureeAns: number): number {
-  if (capital <= 0 || tauxAnnuel <= 0) return 0;
-  const r = tauxAnnuel / 12;
-  const n = dureeAns * 12;
-  const M = capital * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1);
-  let totalInterets = 0;
-  let capitalRestant = capital;
-  for (let k = 1; k <= 12; k++) {
-    const interetMois = capitalRestant * r;
-    totalInterets += interetMois;
-    capitalRestant -= (M - interetMois);
-  }
-  return totalInterets;
-}
-
-function calcInteretsAnneeN(capital: number, tauxAnnuel: number, dureeAns: number, annee: number): number {
-  if (capital <= 0 || tauxAnnuel <= 0 || annee > dureeAns) return 0;
-  const r = tauxAnnuel / 12;
-  const n = dureeAns * 12;
-  const M = capital * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1);
-  let capitalRestant = capital;
-  let totalInterets = 0;
-  for (let mois = 1; mois <= annee * 12; mois++) {
-    const interet = capitalRestant * r;
-    if (mois > (annee - 1) * 12) totalInterets += interet;
-    capitalRestant -= (M - interet);
-  }
-  return totalInterets;
-}
-
 function stripLeadingZeros(val: string): string {
   if (!val) return val;
   const n = parseFloat(val);
   if (isNaN(n)) return val;
   return n.toString();
-}
-
-function computeResultats(
-  form: FormState,
-  loyerMensuel: number,
-  amortPct: number,
-  amortMode: "ensemble" | "composant",
-  amortDureeEnsemble: number,
-  composants: { label: string; pct: number; duree: number }[],
-  isSaisonnier = false,
-  dureeMobilier = 10,
-  dureeTravaux = 20,
-  dureeNotaire = 25,
-  abattementBIC = isSaisonnier ? 0.30 : 0.50
-): Resultats | null {
-  const prix = parseFloat(form.prix) || 0;
-  const travaux = parseFloat(form.travaux) || 0;
-  const notaire = parseFloat(form.notaire) || 0;
-  const chargesCopro = parseFloat(form.chargesCopro) || 0;
-  const apport = parseFloat(form.apport) || 0;
-  const taux = parseFloat(form.taux) / 100 || 0;
-  const taxeFonciere = parseFloat(form.taxeFonciere) || 0;
-  const assurancePNOPct = parseFloat(form.assurancePNO) || 0;
-  const gestionLocativePct = parseFloat(form.gestionLocativePct) || 0;
-  const entretienCourant = parseFloat(form.entretienCourant) || 0;
-  const comptabilite = parseFloat(form.comptabilite) || 0;
-  const assuranceEmprunteurPct = parseFloat(form.assuranceEmprunteur) || 0;
-
-  if (prix <= 0 || loyerMensuel <= 0) return null;
-
-  const mobilier = parseFloat(form.mobilier) || 0;
-  const investTotal = prix + travaux + notaire + mobilier;
-  const montantCredit = Math.max(0, investTotal - apport);
-  const assuranceEmprunteurAnnuel = montantCredit * (assuranceEmprunteurPct / 100);
-  const mensualite = calcMensualite(montantCredit, taux, form.duree);
-  const creditAnnuel = mensualite * 12;
-  const interetsAnnee1 = calcInteretsAnnee1(montantCredit, taux, form.duree);
-  const loyerAnnuel = loyerMensuel * 12;
-
-  // Charges locataires récupérables (ex. provision copro refacturée au locataire)
-  const chargesLocatairesMensuel = parseFloat(form.chargesLoyer) || 0;
-  const chargesLocatairesAnnuel = chargesLocatairesMensuel * 12;
-  // Recettes fiscales totales = loyer HC + charges récupérables encaissées
-  const recettesAnnuelles = loyerAnnuel + chargesLocatairesAnnuel;
-
-  const assurancePNO = loyerAnnuel * (assurancePNOPct / 100);
-  const gestionLocative = loyerAnnuel * (gestionLocativePct / 100);
-  const autresCharges = assurancePNO + gestionLocative + entretienCourant + comptabilite;
-  // Charges de copropriété conservées en montant brut (charges récupérables non soustraites)
-  const chargesAnnuelles = taxeFonciere + chargesCopro + autresCharges;
-
-  const valeurAmortissable = prix * (amortPct / 100);
-  const amortBien = amortMode === "ensemble"
-    ? valeurAmortissable / amortDureeEnsemble
-    : composants.reduce((sum, c) => sum + (valeurAmortissable * c.pct / 100) / c.duree, 0);
-  const amortMobilier = dureeMobilier > 0 ? mobilier / dureeMobilier : 0;
-  const amortTravaux = dureeTravaux > 0 ? travaux / dureeTravaux : 0;
-  const amortNotaire = dureeNotaire > 0 ? notaire / dureeNotaire : 0;
-  const amortTotal = amortBien + amortMobilier + amortTravaux + amortNotaire;
-
-  // Réel : recettes fiscales incluent les charges locataires encaissées
-  const chargesDeductibles = chargesAnnuelles + interetsAnnee1 + assuranceEmprunteurAnnuel;
-  const resultatAvantAmort = recettesAnnuelles - chargesDeductibles;
-  const baseImposableReel = Math.max(0, resultatAvantAmort - amortTotal);
-  const impotReel = baseImposableReel * (form.tmi / 100 + 0.186);
-  const impotReelMensuel = impotReel / 12;
-  const amortAReporter = Math.max(0, amortTotal - Math.max(0, resultatAvantAmort));
-  const cashflowReelMensuel = (recettesAnnuelles - creditAnnuel - chargesAnnuelles - assuranceEmprunteurAnnuel - impotReel) / 12;
-
-  // Micro-BIC : abattement 50% classique, 30% saisonnier (Loi de Finances 2024)
-  const baseBIC = recettesAnnuelles * (1 - abattementBIC);
-  const impotBIC = baseBIC * (form.tmi / 100 + 0.186);
-  const cashflowBICMensuel = (recettesAnnuelles - creditAnnuel - chargesAnnuelles - assuranceEmprunteurAnnuel - impotBIC) / 12;
-
-  const rendementBrut = (loyerAnnuel / investTotal) * 100;
-  const rendementNet = ((loyerAnnuel - chargesAnnuelles) / investTotal) * 100;                       // avant impôt
-  const rendementNetReel = ((loyerAnnuel - chargesAnnuelles - impotReel) / investTotal) * 100;       // après impôt réel
-  const rendementNetBIC = ((loyerAnnuel - chargesAnnuelles - impotBIC) / investTotal) * 100;         // après impôt BIC
-
-  return {
-    investTotal, montantCredit, mensualite, creditAnnuel, interetsAnnee1,
-    chargesAnnuelles, autresCharges, assuranceEmprunteurAnnuel,
-    loyerAnnuel, chargesLocatairesAnnuel, recettesAnnuelles,
-    amortBien, amortMobilier, amortTravaux, amortNotaire, amortTotal,
-    chargesDeductibles, resultatAvantAmort, baseImposableReel, impotReel, impotReelMensuel,
-    amortAReporter, cashflowReelMensuel, baseBIC, impotBIC, cashflowBICMensuel,
-    rendementBrut, rendementNet, rendementNetReel, rendementNetBIC,
-  };
 }
 
 const INPUT = "w-full px-3 py-2.5 text-sm rounded-md text-[#1A1612] placeholder-[rgba(26,22,18,0.35)] focus:outline-none focus:ring-1 focus:ring-[#C95B2A]";
@@ -251,7 +65,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     travaux: "0",
     notaire: "",
     chargesCopro: "",
-    mobilier: "0",
+    mobilier: "",
     apport: "0",
     duree: 20,
     taux: "3.5",
@@ -268,7 +82,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [showAutresCharges, setShowAutresCharges] = useState(false);
   const [showLoyerWarning, setShowLoyerWarning] = useState(false);
   const [selectedRegime, setSelectedRegime] = useState<"micro" | "reel" | null>(null);
-  const [simulationValidated, setSimulationValidated] = useState(false);
+  const [etape, setEtape] = useState<"montants" | "analyse" | "bilan">("montants");
 
   const [sliderMax, setSliderMax] = useState(10000);
   const [isSaisonnier, setIsSaisonnier] = useState(false);
@@ -344,7 +158,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [showPDFStarter, setShowPDFStarter] = useState(false);
   const [pdfWeekCount, setPdfWeekCount] = useState(0);
   const [showSauvegarder, setShowSauvegarder] = useState(false);
-  const [showRegimeExplainer, setShowRegimeExplainer] = useState(true);
   const [isMobile, setIsMobile] = useState(false);
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768);
@@ -400,6 +213,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       if (params.get("open") === "1") {
         setVueSaisie("formulaire");
         setShowResults(true);
+        if (d.isSaisonnier ? Number(d.prixNuitee) > 0 : Number(d.form?.loyer) > 0) setEtape("analyse");
         onShowResults?.(true);
         setSliderMax(Math.max(200, 2 * Number(d.form?.loyer || 1000)));
         const cleanUrl = new URL(window.location.href);
@@ -541,7 +355,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const scrollToAmort = useRef(false);
 
   useEffect(() => {
-    if (resultats && compterAuPremierCalcul.current) {
+    if (etape === "analyse" && resultats && compterAuPremierCalcul.current) {
       compterAuPremierCalcul.current = false;
       incrementSimDayCount();
     }
@@ -571,7 +385,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     if (["apport", "duree", "taux", "assuranceEmprunteur", "tmi", "gestionLocativePct"].includes(key)) {
       profilModifie.current = true;
     }
-    const stripped = typeof value === "string" ? stripLeadingZeros(value) : value;
+    const stripped = typeof value === "string" && key !== "assurancePNO" ? stripLeadingZeros(value) : value;
     setForm(prev => ({ ...prev, [key]: stripped }));
   }, []);
 
@@ -611,7 +425,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     setShowResults(true);
     onShowResults?.(true);
     setSelectedRegime(null);
-    setSimulationValidated(false);
+    setEtape("montants");
     window.scrollTo({ top: 0 });
   };
 
@@ -637,13 +451,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       villeKey: a.villeKey ?? "",
       villeLabel: a.villeLabel ?? "",
       travaux: "0", chargesLoyer: "0",
-      mobilier: champs.mobilier ?? "0",
+      mobilier: "",
       notaire: champs.notaire ?? (a.prix ? String(Math.round(a.prix * tauxNotaire(a))) : ""),
       loyer: loyer ? String(loyer) : "",
       chargesCopro: champs.chargesCopro ?? (a.chargesCoproMensuelles ? String(Math.round(a.chargesCoproMensuelles * 12)) : ""),
       taxeFonciere: champs.taxeFonciere ?? String(a.taxeFonciere ?? ""),
       assurancePNO: champs.assurancePNO ?? "",
-      entretienCourant: champs.entretienCourant ?? "",
+      entretienCourant: "",
       comptabilite: champs.comptabilite ?? "",
     }));
     setIsSaisonnier(false);
@@ -774,17 +588,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       setTimeout(() => setShowAmortRequired(false), 3000);
       return;
     }
-    setSimulationValidated(true);
+    setEtape("bilan");
     setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50);
   };
 
   const displayCashflow = resultats
     ? (selectedRegime === "micro" ? resultats.cashflowBICMensuel : resultats.cashflowReelMensuel)
     : 0;
-  const displayImpot = resultats
-    ? (selectedRegime === "micro" ? resultats.impotBIC : resultats.impotReel)
-    : 0;
-  const displayImpotMensuel = displayImpot / 12;
 
   const verdict = resultats
     ? resultats.rendementNet > 5 && displayCashflow > 0
@@ -1098,6 +908,11 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     );
   };
 
+  const tauxAuto = tauxNotaire(annonceLue);
+  const prixAchat = Number(form.prix);
+  const tauxAffiche = prixAchat > 0 && Number(form.notaire) !== Math.round(prixAchat * tauxAuto)
+    ? Number(form.notaire) / prixAchat : tauxAuto;
+  const tauxFrais = tauxAffiche.toLocaleString("fr-FR", { style: "percent", maximumFractionDigits: 2 });
   const cardStyle = { background: "#EDE7DC", border: "0.5px solid rgba(26,22,18,0.08)" };
   const sectionStyle = { background: "#EDE7DC", border: "0.5px solid rgba(26,22,18,0.08)" };
 
@@ -1282,7 +1097,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col">
-                  <label className={LABEL} style={{ minHeight: "2.5em", display: "block" }}>Prix d&apos;achat (€)</label>
+                  <label className={LABEL} style={{ minHeight: "2.5em", display: "block" }}>Prix d&apos;achat (€) · Notaire {tauxFrais}</label>
                   <input id="prix-bien" type="number" value={form.prix}
                     onChange={e => updateField("prix", e.target.value)}
                     onBlur={() => handleBlur("prix")}
@@ -1303,10 +1118,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                   <input type="number" value={form.mobilier}
                     onChange={e => updateField("mobilier", e.target.value)}
                     onBlur={() => handleBlur("mobilier")}
-                    placeholder="0" className={INPUT} style={styleChamp("mobilier")} />
+                    className={INPUT} style={styleChamp("mobilier")} />
                 </div>
                 <div>
-                  <label className={LABEL}>Frais de notaire (auto)</label>
+                  <label className={LABEL}>Frais de notaire (€)</label>
                   <input type="number" value={form.notaire}
                     onChange={e => updateField("notaire", e.target.value)}
                     onBlur={() => handleBlur("notaire")}
@@ -1608,7 +1423,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                                 placeholder="~2.5%"
                                 onChange={e => {
                                   const v = e.target.value.replace(",", ".");
-                                  if (/^\d*\.?\d*$/.test(v) && parseFloat(v) <= 10)
+                                  if (v === "" || (/^\d*\.?\d*$/.test(v) && Number(v) <= 100))
                                     updateField("assurancePNO", v);
                                 }}
                                 onBlur={() => handleBlur("assurancePNO")}
@@ -1618,7 +1433,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                           </div>
                           {pnoPct > 0 && loyerHC > 0 && (
                             <p className="text-xs font-medium mt-1" style={{ color: "#C95B2A" }}>
-                              Soit {new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(assurancePNOEur)}/an
+                              Soit {formatEuro(assurancePNOEur, 2)}/an
                             </p>
                           )}
                         </div>
@@ -1657,7 +1472,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                             <input type="number" value={form.entretienCourant}
                               onChange={e => updateField("entretienCourant", e.target.value)}
                               onBlur={() => handleBlur("entretienCourant")}
-                              placeholder="500" className={INPUT} style={{ ...styleChamp("entretienCourant"), width: "88px" }} />
+                              className={INPUT} style={{ ...styleChamp("entretienCourant"), width: "88px" }} />
                             <span className="text-xs" style={{ color: "rgba(26,22,18,0.45)", whiteSpace: "nowrap" }}>€/an</span>
                           </div>
                         </div>
@@ -1715,36 +1530,42 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         </div>}
 
         {/* ─── RESULTS ─── */}
-        {showResults && !simulationValidated && (
-          <RevenusLocation
-            bien={[form.villeLabel, Number(form.surface) > 0 && Number(form.surface).toLocaleString("fr-FR") + " m²",
-              formatEuro(Number(form.prix))].filter(Boolean).join(" · ")}
-            montant={isSaisonnier ? prixNuitee : form.loyer}
-            modifierMontant={v => isSaisonnier ? setPrixNuitee(v) : updateField("loyer", v)}
-            occupation={isSaisonnier ? { bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut } : undefined}
-            modifierOccupation={(cle, v) => ({ bas: setTauxOccBas, moyen: setTauxOccMoyen, haut: setTauxOccHaut })[cle](v)}
-            estime={champsEstimes.has("loyer")}
-            annonce={!!annonceLue?.loyerMensuel && annonceLue.loyerMensuel === Number(form.loyer)}
-            plafond={sliderMax}
-            marche={isSaisonnier ? null : fourchetteLoyer(form.villeKey, form.type, Number(form.surface))}
-            modifierBien={() => modifierProjet()}
-          />
-        )}
-        {showResults && !simulationValidated && (
-          <MontantsEstimes estimations={estimations} valeurs={form} modifier={updateField} />
+        {showResults && (etape === "montants" || !resultats) && (
+          <>
+            <RevenusLocation tauxNotaire={tauxFrais}
+              bien={[form.villeLabel, Number(form.surface) > 0 && Number(form.surface).toLocaleString("fr-FR") + " m²",
+                formatEuro(Number(form.prix))].filter(Boolean).join(" · ")}
+              montant={isSaisonnier ? prixNuitee : form.loyer}
+              modifierMontant={v => isSaisonnier ? setPrixNuitee(v) : updateField("loyer", v)}
+              occupation={isSaisonnier ? { bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut } : undefined}
+              modifierOccupation={(cle, v) => ({ bas: setTauxOccBas, moyen: setTauxOccMoyen, haut: setTauxOccHaut })[cle](v)}
+              estime={champsEstimes.has("loyer")}
+              annonce={!!annonceLue?.loyerMensuel && annonceLue.loyerMensuel === Number(form.loyer)}
+              plafond={sliderMax}
+              marche={isSaisonnier ? null : fourchetteLoyer(form.villeKey, form.type, Number(form.surface))}
+              modifierBien={() => modifierProjet()}
+            />
+            <MontantsEstimes estimations={estimations} valeurs={form} modifier={updateField}
+              tauxNotaire={tauxFrais} loyerAnnuel={resultats?.loyerAnnuel} />
+            <button type="button" disabled={!resultats}
+              className="block mx-auto w-full max-w-lg rounded-2xl bg-[#B54B1D] hover:bg-[#A94319] py-4 px-6 text-xl font-bold text-white disabled:opacity-45 disabled:cursor-not-allowed"
+              onClick={() => { setEtape("analyse"); window.scrollTo({ top: 0 }); }}>
+              Voir le rendement
+            </button>
+          </>
         )}
         <div>
-          {showResults && resultats && (
+          {showResults && etape !== "montants" && resultats && (
               <>
-              {simulationValidated ? (
+              {etape === "bilan" ? (
               /* ─── PAGE FINALE ─── */
               <div className="space-y-5" ref={pdfButtonsRef}>
                 {/* Bouton retour */}
                 <div>
-                  <button onClick={() => setSimulationValidated(false)}
+                  <button onClick={() => { setEtape("analyse"); window.scrollTo({ top: 0 }); }}
                     className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-80"
                     style={{ background: "#EDE7DC", color: "#4E1F12", border: "1px solid rgba(78,31,18,0.2)" }}>
-                    ← Retour à la simulation
+                    ← Retour à l’analyse
                   </button>
                 </div>
 
@@ -1823,7 +1644,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                           <Row label="Crédit"           value={fDot(montantCredit)} />
                           {tr  > 0 && <Row label="Travaux"          value={fDot(tr)} />}
                           {mob > 0 && <Row label="Mobilier"         value={fDot(mob)} />}
-                          <Row label="Frais de notaire" value={fDot(not)} />
+                          <Row label="Frais de notaire" value={fDot(not)} sub={tauxFrais} />
                           {!isSaisonnier ? (
                             <>
                               <Row label="Loyer mensuel" value={fDot(loyer)} sub="HC" />
@@ -1857,7 +1678,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                           <span style={titleStyle("charges")}>📋 Charges annuelles</span>
                           <Row label="Taxe foncière"        value={fDot(taxeFonc)} />
                           <Row label="Charges copropriété"  value={fDot(copro)} />
-                          <Row label="Assurance PNO"        value={`${pno} %`} sub="du prix" />
+                          <Row label="Assurance PNO / GLI" value={formatEuro(resultats.loyerAnnuel * (pno / 100), 2) + "/an"} sub={pno + " % des loyers"} />
                           {gestion   > 0 && <Row label="Gestion locative"  value={`${gestion} %`} sub="des loyers" />}
                           {entretien > 0 && <Row label="Entretien courant"  value={fDot(entretien)} sub="/an" />}
                           {compta    > 0 && <Row label="Comptabilité"       value={fDot(compta)} sub="/an" />}
@@ -1876,7 +1697,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                     <div>
                       <div className="font-bold text-xl">{verdict.label}</div>
                       <div className="text-[14px] mt-0.5" style={{ color: "rgba(245,240,232,0.8)" }}>
-                        Rendement net <span className="font-bold" style={{ color: "#F5A623" }}>{formatPct(resultats.rendementNet)}</span>
+                        Rendement net avant impôt <span className="font-bold" style={{ color: "#F5A623" }}>{formatPct(resultats.rendementNet)}</span>
                         {" · "}Cash-flow <span className="font-bold" style={{ color: "#F5A623" }}>{formatEuro(displayCashflow)}/mois</span>
                         {selectedRegime ? <> · <span style={{ color: "rgba(245,240,232,0.65)" }}>{selectedRegime === "reel" ? "Régime réel" : "Micro-BIC"}</span></> : ""}
                       </div>
@@ -1884,40 +1705,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                   </div>
                 )}
 
-                {/* KPIs */}
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Rendement</div>
-                    <div className="mt-0.5"><span className="text-lg font-bold" style={{ color: "#1A1612", letterSpacing: "-0.02em" }}>{formatPct(resultats.rendementBrut)}</span><span className="text-[12px] font-medium ml-1" style={{ color: "rgba(26,22,18,0.45)" }}>Brut</span></div>
-                    <div className="mt-1"><span className="text-lg font-bold" style={{ color: "#C95B2A", letterSpacing: "-0.02em" }}>{formatPct(selectedRegime === "micro" ? resultats.rendementNetBIC : resultats.rendementNetReel)}</span><span className="text-[12px] font-medium ml-1" style={{ color: "rgba(26,22,18,0.45)" }}>Net</span></div>
-                  </div>
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Revenus annuels</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: "#1A1612", letterSpacing: "-0.02em" }}>{formatEuro(resultats.loyerAnnuel)}</div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.40)" }}>loyers encaissés HC</div>
-                  </div>
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Emprunt annuel</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: "#B03A2A", letterSpacing: "-0.02em" }}>{formatEuro(resultats.creditAnnuel + resultats.assuranceEmprunteurAnnuel)}</div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.50)" }}>soit <span className="font-semibold" style={{ color: "#B03A2A" }}>{formatEuro((resultats.creditAnnuel + resultats.assuranceEmprunteurAnnuel) / 12)}</span>/mois</div>
-                  </div>
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Charges annuelles</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: "#B03A2A", letterSpacing: "-0.02em" }}>{formatEuro(resultats.chargesDeductibles)}</div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.50)" }}>dont <span className="font-semibold" style={{ color: "#B03A2A" }}>{formatEuro(resultats.interetsAnnee1)}</span> d&apos;intérêts d&apos;emprunt</div>
-                  </div>
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Impôt estimé /an</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: displayImpot > 0 ? "#B03A2A" : "#1A7A52", letterSpacing: "-0.02em" }}>{formatEuro(displayImpot)}</div>
-                    <div className="text-[12px] mt-0" style={{ color: "rgba(26,22,18,0.40)" }}>TMI {form.tmi}% + PS 18,6%</div>
-                    <div className="text-[12px] mt-1" style={{ color: "rgba(26,22,18,0.50)" }}>Soit <span className="font-semibold" style={{ color: displayImpot > 0 ? "#B03A2A" : "#1A7A52" }}>{formatEuro(displayImpotMensuel)}</span>/mois</div>
-                  </div>
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Cash-flow <strong>Mensuel</strong></div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: displayCashflow >= 0 ? "#1A7A52" : "#B03A2A", letterSpacing: "-0.02em" }}>{formatEuro(displayCashflow)}</div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.40)" }}>{selectedRegime === "micro" ? "Au Micro-BIC" : "Au Régime réel"}</div>
-                  </div>
-                </div>
+                <Indicateurs r={resultats} regime={selectedRegime ?? "reel"} />
 
                 {/* Régime fiscal + Amortissement */}
                 {(() => {
@@ -2480,561 +2268,18 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               ) : (
               /* ─── SIMULATION ─── */
               <div className="space-y-5">
-                <h2 className="text-xl md:text-2xl tracking-tight font-semibold text-[#4E1F12]">Analyse de rentabilité</h2>
-                {verdict && (
-                  <div className="rounded-xl p-4 flex items-center gap-3"
-                    style={{ scrollMarginTop: "80px", background: verdict.bg, color: "#F5F0E8" }}>
-                    <span className="text-2xl font-bold">{verdict.icon}</span>
-                    <div>
-                      <div className="font-bold text-xl">{verdict.label}</div>
-                      <div className="text-[14px] mt-0.5" style={{ color: "rgba(245,240,232,0.8)" }}>
-                        Rendement net <span className="font-bold" style={{ color: "#F5A623" }}>{formatPct(resultats.rendementNet)}</span>
-                        {" · "}Cash-flow <span className="font-bold" style={{ color: "#F5A623" }}>{formatEuro(displayCashflow)}/mois</span>
-                        {selectedRegime ? <> · <span style={{ color: "rgba(245,240,232,0.65)" }}>{selectedRegime === "reel" ? "Régime réel" : "Micro-BIC"}</span></> : ""}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* KPIs */}
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-                  {/* Rendement brut + net */}
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Rendement</div>
-                    <div className="mt-0.5">
-                      <span className="text-lg font-bold" style={{ color: "#1A1612", letterSpacing: "-0.02em" }}>{formatPct(resultats.rendementBrut)}</span>
-                      <span className="text-[12px] font-medium ml-1" style={{ color: "rgba(26,22,18,0.45)" }}>Brut</span>
-                    </div>
-                    <div className="mt-1">
-                      <span className="text-lg font-bold" style={{ color: "#C95B2A", letterSpacing: "-0.02em" }}>{formatPct(selectedRegime === "micro" ? resultats.rendementNetBIC : resultats.rendementNetReel)}</span>
-                      <span className="text-[12px] font-medium ml-1" style={{ color: "rgba(26,22,18,0.45)" }}>Net</span>
-                    </div>
-                  </div>
-
-                  {/* Revenus annuels */}
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Revenus annuels</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: "#1A1612", letterSpacing: "-0.02em" }}>
-                      {formatEuro(resultats.loyerAnnuel)}
-                    </div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.40)" }}>loyers encaissés HC</div>
-                  </div>
-
-                  {/* Emprunt annuel */}
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Emprunt annuel</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: "#B03A2A", letterSpacing: "-0.02em" }}>
-                      {formatEuro(resultats.creditAnnuel + resultats.assuranceEmprunteurAnnuel)}
-                    </div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.50)" }}>
-                      soit <span className="font-semibold" style={{ color: "#B03A2A" }}>{formatEuro((resultats.creditAnnuel + resultats.assuranceEmprunteurAnnuel) / 12)}</span>/mois
-                    </div>
-                  </div>
-
-                  {/* Charges annuelles */}
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Charges annuelles</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: "#B03A2A", letterSpacing: "-0.02em" }}>
-                      {formatEuro(resultats.chargesDeductibles)}
-                    </div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.50)" }}>
-                      dont <span className="font-semibold" style={{ color: "#B03A2A" }}>{formatEuro(resultats.interetsAnnee1)}</span> d&apos;intérêts d&apos;emprunt
-                    </div>
-                  </div>
-
-                  {/* Impôt annuel + mensuel */}
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Impôt estimé /an</div>
-                    <div className="text-lg font-bold mt-0.5" style={{ color: "#1A1612", letterSpacing: "-0.02em" }}>
-                      {formatEuro(displayImpot)}
-                    </div>
-                    <div className="text-[12px] mt-0" style={{ color: "rgba(26,22,18,0.40)" }}>TMI {form.tmi}% + PS 18,6%</div>
-                    <div className="text-[12px] mt-1" style={{ color: "rgba(26,22,18,0.50)" }}>
-                      Soit <span className="font-semibold" style={{ color: "#1A1612" }}>{formatEuro(displayImpotMensuel)}</span>/mois
-                    </div>
-                  </div>
-
-                  {/* Cash-flow mensuel */}
-                  <div className="rounded-lg px-3 py-2.5" style={cardStyle}>
-                    <div className={LABEL}>Cash-flow <strong>Mensuel</strong></div>
-                    <div className="text-lg font-bold mt-0.5" style={{
-                      color: displayCashflow >= 0 ? "#1A7A52" : "#B03A2A",
-                      letterSpacing: "-0.02em",
-                    }}>
-                      {formatEuro(displayCashflow)}
-                    </div>
-                    <div className="text-[12px] mt-0.5" style={{ color: "rgba(26,22,18,0.40)" }}>
-                      {selectedRegime === "micro" ? "Au Micro-BIC" : "Au Régime réel"}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Comparaison régimes + choix */}
-                <div className="rounded-xl p-5" style={cardStyle}>
-
-                  {isSaisonnier && resultatsTriple ? (() => {
-                    const scenarios = [
-                      { label: "Basse", r: resultatsTriple.bas, taux: parseFloat(tauxOccBas)||0, color: "#1A4D8F", accent: "rgba(26,77,143,0.07)", border: "rgba(26,77,143,0.22)" },
-                      { label: "Moyenne", r: resultatsTriple.moyen, taux: parseFloat(tauxOccMoyen)||0, color: "#C95B2A", accent: "rgba(201,91,42,0.08)", border: "rgba(201,91,42,0.28)" },
-                      { label: "Haute", r: resultatsTriple.haut, taux: parseFloat(tauxOccHaut)||0, color: "#1A7A52", accent: "rgba(26,122,82,0.08)", border: "rgba(26,122,82,0.22)" },
-                    ];
-                    const TRow = ({ label, val, color, bold, labelBold, bg, sep }: { label: string; val: string; color?: string; bold?: boolean; labelBold?: boolean; bg?: string; sep?: boolean }) => (
-                      <div className="flex justify-between" style={{ paddingTop: sep ? 6 : 3, marginTop: sep ? 4 : 0, borderTop: sep ? "0.5px solid rgba(26,22,18,0.1)" : "none", background: bg, borderRadius: bg ? 4 : undefined, paddingLeft: bg ? 4 : undefined, paddingRight: bg ? 4 : undefined }}>
-                        <span style={{ color: labelBold ? (color ?? "rgba(26,22,18,0.7)") : "rgba(26,22,18,0.7)", fontWeight: labelBold ? 700 : 400, fontSize: 12.5 }}>{label}</span>
-                        <span style={{ color: color ?? "#1A1612", fontWeight: bold ? 700 : 400, fontSize: 12.5 }}>{val}</span>
-                      </div>
-                    );
-                    return (
-                      <div className="space-y-3">
-                        {/* Explication régimes fiscaux saisonnier — disparaît après sélection */}
-                        {selectedRegime === null && showRegimeExplainer && (
-                          <div className="mb-3">
-                            <p className="text-[15px] leading-relaxed" style={{ color: "#4E1F12", margin: 0 }}>
-                              En LMNP, le choix du régime fiscal est déterminant car il impacte directement le montant de ton impôt, et donc ton cash-flow à la fin de chaque mois.<br />Il existe deux régimes :
-                            </p>
-                            <p className="text-[15px] leading-relaxed" style={{ color: "#4E1F12", margin: "8px 0 0" }}>
-                              Le <strong style={{ color: "#2A6E80" }}>Micro-BIC</strong> applique un abattement forfaitaire de <strong style={{ color: "#2A6E80" }}>30%</strong> sur tes recettes (meublé de tourisme non classé) puis te donne ta base imposable.<br />
-                              Le <strong style={{ color: "#C95B2A" }}>Régime Réel</strong> déduit tes vraies charges et te permet <strong>d&apos;amortir une partie de ton bien</strong>, réduisant souvent ton impôt.{" "}
-                              Pour la majorité des investisseurs avec un crédit, le <strong style={{ color: "#C95B2A" }}>Régime Réel</strong> est plus avantageux.
-                            </p>
-                            <div className="flex justify-end mt-2">
-                              <button onClick={() => setShowRegimeExplainer(false)}
-                                className="text-[11px] font-medium px-3 py-1 rounded-md transition-opacity hover:opacity-70"
-                                style={{ color: "rgba(26,22,18,0.45)", background: "rgba(26,22,18,0.06)", border: "none" }}>
-                                − Réduire
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Title */}
-                        <div className="text-center text-sm font-semibold mb-1" style={{ color: "#1A1612" }}>Choisissez votre régime fiscal</div>
-
-                        {/* ── MOBILE ONLY: Réel puis BIC empilés ── */}
-                        <div className="md:hidden space-y-4">
-                          {/* RÉGIME RÉEL */}
-                          <div className="space-y-2">
-                            <button type="button" onClick={() => { setSelectedRegime("reel"); scrollToAmort.current = true; }}
-                              className="w-full flex items-center gap-2 text-[13px] font-bold uppercase tracking-[0.1em] py-3 px-4 rounded-xl"
-                              style={{ background: "#C95B2A", color: "#F5F0E8", cursor: "pointer" }}>
-                              <span className="w-4 h-4 rounded-full flex-shrink-0 flex items-center justify-center" style={{ border: "2px solid #F5F0E8" }}>
-                                <span className="w-2 h-2 rounded-full" style={{ background: "#F5F0E8", display: "block" }} />
-                              </span>
-                              Régime Réel
-                              <span className="ml-auto px-2 py-0.5 rounded text-[10px]" style={{ background: "rgba(245,240,232,0.25)", color: "#F5F0E8" }}>RECOMMANDÉ</span>
-                            </button>
-                            {scenarios.map(sc => {
-                              const r = sc.r;
-                              const loyer = loyerSaisonnier(parseFloat(prixNuitee)||0, sc.taux);
-                              const nuits = Math.round(sc.taux / 100 * 365);
-                              const cfVal = r ? r.cashflowReelMensuel : 0;
-                              const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A";
-                              return (
-                                <div key={`mob-reel-${sc.label}`} className="rounded-xl overflow-hidden" style={{ border: `1.5px solid ${sc.border}` }}>
-                                  <div className="px-4 py-2.5" style={{ background: sc.accent, borderBottom: `1px solid ${sc.border}` }}>
-                                    <div className="text-[10px] font-bold uppercase tracking-[0.12em]" style={{ color: sc.color }}>Estimation {sc.label}</div>
-                                    <div className="flex items-baseline gap-2 mt-0.5 flex-wrap">
-                                      <span className="text-lg font-bold" style={{ color: sc.color, letterSpacing: "-0.02em" }}>{formatEuro(loyer)}/mois</span>
-                                      <span className="text-xs font-semibold" style={{ color: "#1A1612" }}>{sc.taux}% occ. · {nuits} nuits/an · {formatEuro(loyer * 12)}/an</span>
-                                    </div>
-                                  </div>
-                                  <div className="px-4 py-2" style={{ background: "#FDFAF6" }}>
-                                    {r ? <>
-                                      <TRow label="Revenus annuels" val={formatEuro(r.loyerAnnuel)} bold />
-                                      <TRow label="Emprunt" val={`−${formatEuro(r.creditAnnuel)}`} color="#B03A2A" />
-                                      <TRow label="Charges" val={`−${formatEuro(r.chargesDeductibles - r.interetsAnnee1)}`} color="#B03A2A" />
-                                      <TRow label="Amortissements" val={`−${formatEuro(r.amortTotal)}`} color="#8B1A1A" bold labelBold bg="rgba(139,26,26,0.05)" />
-                                      <TRow label="Base imposable" val={formatEuro(r.baseImposableReel)} bold sep color={r.baseImposableReel === 0 ? "#1A7A52" : "#1A1612"} />
-                                      <TRow label="Impôt estimé" val={formatEuro(r.impotReel)} color="#B03A2A" />
-                                      <div style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)", paddingTop: 6, marginTop: 4 }}>
-                                        <div className="flex justify-between"><span style={{ color: "rgba(26,22,18,0.7)", fontSize: 12.5, fontWeight: 700 }}>Cash-flow <strong>Mensuel</strong></span><span style={{ fontSize: 12.5, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span></div>
-                                        <div className="mt-1"><span style={{ fontSize: 11, color: "rgba(26,22,18,0.55)" }}>Soit annuel : </span><span style={{ fontSize: 11, color: cfColor }}>{formatEuro(cfVal * 12)}</span></div>
-                                      </div>
-                                    </> : <div className="text-xs text-center py-4" style={{ color: "rgba(26,22,18,0.4)" }}>–</div>}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          {/* MICRO-BIC */}
-                          <div className="space-y-2">
-                            <button type="button" onClick={() => { setSelectedRegime("micro"); setSimulationValidated(true); setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50); }}
-                              className="w-full flex items-center gap-2 text-[13px] font-bold uppercase tracking-[0.1em] py-3 px-4 rounded-xl"
-                              style={{ background: "#1A1612", color: "#F5F0E8", cursor: "pointer" }}>
-                              <span className="w-4 h-4 rounded-full flex-shrink-0" style={{ border: "2px solid rgba(245,240,232,0.5)" }} />
-                              Micro-BIC
-                              <span className="ml-auto px-2 py-0.5 rounded text-[10px]" style={{ background: "rgba(245,240,232,0.2)", color: "#F5F0E8" }}>ABATT. 30%</span>
-                            </button>
-                            {scenarios.map(sc => {
-                              const r = sc.r;
-                              const loyer = loyerSaisonnier(parseFloat(prixNuitee)||0, sc.taux);
-                              const nuits = Math.round(sc.taux / 100 * 365);
-                              const cfVal = r ? r.cashflowBICMensuel : 0;
-                              const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A";
-                              return (
-                                <div key={`mob-bic-${sc.label}`} className="rounded-xl overflow-hidden" style={{ border: `1.5px solid ${sc.border}` }}>
-                                  <div className="px-4 py-2.5" style={{ background: sc.accent, borderBottom: `1px solid ${sc.border}` }}>
-                                    <div className="text-[10px] font-bold uppercase tracking-[0.12em]" style={{ color: sc.color }}>Estimation {sc.label}</div>
-                                    <div className="flex items-baseline gap-2 mt-0.5 flex-wrap">
-                                      <span className="text-lg font-bold" style={{ color: sc.color, letterSpacing: "-0.02em" }}>{formatEuro(loyer)}/mois</span>
-                                      <span className="text-xs font-semibold" style={{ color: "#1A1612" }}>{sc.taux}% occ. · {nuits} nuits/an · {formatEuro(loyer * 12)}/an</span>
-                                    </div>
-                                  </div>
-                                  <div className="px-4 py-2" style={{ background: "#FDFAF6" }}>
-                                    {r ? <>
-                                      <TRow label="Revenus annuels" val={formatEuro(r.loyerAnnuel)} bold />
-                                      <TRow label="Emprunt" val={`−${formatEuro(r.creditAnnuel)}`} color="#B03A2A" />
-                                      <TRow label="Ensemble des charges" val={`−${formatEuro(r.chargesAnnuelles + r.assuranceEmprunteurAnnuel)}`} color="#B03A2A" />
-                                      <div className="mt-1 pt-1" style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)" }}>
-                                        <div className="flex justify-between py-1.5"><span style={{ color: "rgba(26,22,18,0.7)", fontSize: 12.5, fontWeight: 600 }}>Base imposable</span><span style={{ fontSize: 12.5, fontWeight: 600, color: "#1A1612" }}>{formatEuro(r.baseBIC)}</span></div>
-                                        <div className="text-[10px] mb-1 px-1.5 py-0.5 rounded" style={{ color: "rgba(26,22,18,0.5)", background: "rgba(26,22,18,0.04)" }}>Abatt. 30% sur {formatEuro(r.recettesAnnuelles)}</div>
-                                      </div>
-                                      <TRow label="Impôt estimé" val={formatEuro(r.impotBIC)} color="#B03A2A" />
-                                      <div style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)", paddingTop: 6, marginTop: 4 }}>
-                                        <div className="flex justify-between"><span style={{ color: "rgba(26,22,18,0.7)", fontSize: 12.5, fontWeight: 700 }}>Cash-flow <strong>Mensuel</strong></span><span style={{ fontSize: 12.5, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span></div>
-                                        <div className="mt-1"><span style={{ fontSize: 11, color: "rgba(26,22,18,0.55)" }}>Soit annuel : </span><span style={{ fontSize: 11, color: cfColor }}>{formatEuro(cfVal * 12)}</span></div>
-                                      </div>
-                                    </> : <div className="text-xs text-center py-4" style={{ color: "rgba(26,22,18,0.4)" }}>–</div>}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* ── DESKTOP ONLY: grille 3 colonnes ── */}
-                        <div className="hidden md:block space-y-3">
-                        <div className="grid gap-2" style={{ gridTemplateColumns: "0.6fr 1.5fr 1.5fr" }}>
-                          <div />
-                          <button type="button" onClick={() => { setSelectedRegime("reel"); scrollToAmort.current = true; }}
-                            className="flex items-center justify-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] py-2 px-3 rounded-lg transition-all"
-                            style={{ background: selectedRegime === "reel" ? "#C95B2A" : "rgba(201,91,42,0.08)", color: selectedRegime === "reel" ? "#F5F0E8" : "#4E1F12", border: selectedRegime === "reel" ? "none" : "1.5px solid rgba(201,91,42,0.25)", cursor: "pointer" }}>
-                            <span className="flex-shrink-0 w-4 h-4 rounded-full flex items-center justify-center" style={{ border: `2px solid ${selectedRegime === "reel" ? "#F5F0E8" : "#C95B2A"}` }}>
-                              {selectedRegime === "reel" && <span className="w-2 h-2 rounded-full" style={{ background: "#F5F0E8", display: "block" }} />}
-                            </span>
-                            Régime Réel&nbsp;<span className="px-1.5 py-0.5 rounded text-[9px]" style={{ background: selectedRegime === "reel" ? "rgba(245,240,232,0.25)" : "#C95B2A", color: "#F5F0E8" }}>{selectedRegime === "reel" ? "✓ Sélect." : "Recommandé"}</span>
-                          </button>
-                          <button type="button" onClick={() => { setSelectedRegime("micro"); setSimulationValidated(true); setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50); }}
-                            className="flex items-center justify-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] py-2 px-3 rounded-lg transition-all"
-                            style={{ background: selectedRegime === "micro" ? "#1A1612" : "rgba(26,22,18,0.08)", color: selectedRegime === "micro" ? "#F5F0E8" : "#1A1612", border: selectedRegime === "micro" ? "none" : "1.5px solid rgba(26,22,18,0.15)", cursor: "pointer" }}>
-                            <span className="flex-shrink-0 w-4 h-4 rounded-full flex items-center justify-center" style={{ border: `2px solid ${selectedRegime === "micro" ? "#F5F0E8" : "rgba(26,22,18,0.4)"}` }}>
-                              {selectedRegime === "micro" && <span className="w-2 h-2 rounded-full" style={{ background: "#F5F0E8", display: "block" }} />}
-                            </span>
-                            Micro-BIC&nbsp;<span className="px-1.5 py-0.5 rounded text-[9px]" style={{ background: selectedRegime === "micro" ? "rgba(245,240,232,0.2)" : "rgba(26,22,18,0.15)", color: selectedRegime === "micro" ? "#F5F0E8" : "#1A1612" }}>{selectedRegime === "micro" ? "✓ Sélect." : "Abatt. 30%"}</span>
-                          </button>
-                        </div>
-
-                        {/* One row per scenario */}
-                        {/* One row per scenario */}
-                        {scenarios.map(sc => {
-                          const r = sc.r;
-                          const loyer = loyerSaisonnier(parseFloat(prixNuitee)||0, sc.taux);
-                          const nuits = Math.round(sc.taux / 100 * 365);
-                          return (
-                            <div key={sc.label} className="grid gap-0 rounded-xl overflow-hidden" style={{ gridTemplateColumns: "0.6fr 1.5fr 1.5fr", border: `1.5px solid ${sc.border}` }}>
-                              {/* Revenue */}
-                              <div className="p-3 flex flex-col justify-center" style={{ background: sc.accent }}>
-                                <div className="text-[10px] font-bold uppercase tracking-[0.12em] mb-1" style={{ color: sc.color }}>Estimation {sc.label}</div>
-                                <div className="text-xl font-bold" style={{ color: sc.color, letterSpacing: "-0.02em" }}>{formatEuro(loyer)}/mois</div>
-                                <div className="text-xs mt-0.5 font-semibold" style={{ color: "#1A1612" }}>{sc.taux}% occupation</div>
-                                <div className="text-xs font-semibold" style={{ color: "#C95B2A" }}>{nuits} nuits/an</div>
-                                <div className="text-xs mt-1 font-bold" style={{ color: sc.color }}>{formatEuro(loyer * 12)}/an</div>
-                              </div>
-                              {/* Réel */}
-                              <div className="p-3" style={{ background: "#FDFAF6", borderLeft: `1px solid ${sc.border}` }}>
-                                {r ? <div className="space-y-0.5">
-                                  <TRow label="Revenus annuels" val={formatEuro(r.loyerAnnuel)} bold />
-                                  <TRow label="Emprunt" val={`−${formatEuro(r.creditAnnuel)}`} color="#B03A2A" />
-                                  <TRow label="Charges" val={`−${formatEuro(r.chargesDeductibles - r.interetsAnnee1)}`} color="#B03A2A" />
-                                  <TRow label="Amortissements" val={`−${formatEuro(r.amortTotal)}`} color="#8B1A1A" bold labelBold bg="rgba(139,26,26,0.05)" />
-                                  <TRow label="Base imposable" val={formatEuro(r.baseImposableReel)} bold sep color={r.baseImposableReel === 0 ? "#1A7A52" : "#1A1612"} />
-                                  <TRow label="Impôt estimé" val={formatEuro(r.impotReel)} color="#B03A2A" />
-                                  {(() => { const cfVal = r.cashflowReelMensuel; const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A"; return (
-                                    <div style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)", paddingTop: 6, marginTop: 4 }}>
-                                      <div className="flex justify-between">
-                                        <span style={{ color: "rgba(26,22,18,0.7)", fontSize: 12.5, fontWeight: 700 }}>Cash-flow <strong>Mensuel</strong></span>
-                                        <span style={{ fontSize: 12.5, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span>
-                                      </div>
-                                      <div className="mt-1">
-                                        <span style={{ fontSize: 11, color: "rgba(26,22,18,0.55)" }}>Soit annuel : </span><span style={{ fontSize: 11, color: cfColor }}>{formatEuro(cfVal * 12)}</span>
-                                      </div>
-                                    </div>
-                                  ); })()}
-                                </div> : <div className="text-xs text-center py-4" style={{ color: "rgba(26,22,18,0.4)" }}>–</div>}
-                              </div>
-                              {/* BIC */}
-                              <div className="p-3" style={{ background: "#FDFAF6", borderLeft: `1px solid ${sc.border}` }}>
-                                {r ? <div className="space-y-0.5">
-                                  <TRow label="Revenus annuels" val={formatEuro(r.loyerAnnuel)} bold />
-                                  <TRow label="Emprunt" val={`−${formatEuro(r.creditAnnuel)}`} color="#B03A2A" />
-                                  <TRow label="Ensemble des charges" val={`−${formatEuro(r.chargesAnnuelles + r.assuranceEmprunteurAnnuel)}`} color="#B03A2A" />
-                                  <div className="mt-1 pt-1" style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)" }}>
-                                    <div className="flex justify-between py-1.5">
-                                      <span style={{ color: "rgba(26,22,18,0.7)", fontSize: 12.5, fontWeight: 600 }}>Base imposable</span>
-                                      <span style={{ fontSize: 12.5, fontWeight: 600, color: "#1A1612" }}>{formatEuro(r.baseBIC)}</span>
-                                    </div>
-                                    <div className="text-[10px] mb-1 px-1.5 py-0.5 rounded" style={{ color: "rgba(26,22,18,0.5)", background: "rgba(26,22,18,0.04)" }}>
-                                      Abatt. 30% sur {formatEuro(r.recettesAnnuelles)}
-                                    </div>
-                                  </div>
-                                  <TRow label="Impôt estimé" val={formatEuro(r.impotBIC)} color="#B03A2A" />
-                                  {(() => { const cfVal = r.cashflowBICMensuel; const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A"; return (
-                                    <div style={{ borderTop: "0.5px solid rgba(26,22,18,0.1)", paddingTop: 6, marginTop: 4 }}>
-                                      <div className="flex justify-between">
-                                        <span style={{ color: "rgba(26,22,18,0.7)", fontSize: 12.5, fontWeight: 700 }}>Cash-flow <strong>Mensuel</strong></span>
-                                        <span style={{ fontSize: 12.5, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span>
-                                      </div>
-                                      <div className="mt-1">
-                                        <span style={{ fontSize: 11, color: "rgba(26,22,18,0.55)" }}>Soit annuel : </span><span style={{ fontSize: 11, color: cfColor }}>{formatEuro(cfVal * 12)}</span>
-                                      </div>
-                                    </div>
-                                  ); })()}
-                                </div> : <div className="text-xs text-center py-4" style={{ color: "rgba(26,22,18,0.4)" }}>–</div>}
-                              </div>
-                            </div>
-                          );
-                        })}
-                        </div>{/* end desktop wrapper */}
-
-                      </div>
-                    );
-                  })() : (() => {
-                    const economy = resultats.impotBIC - resultats.impotReel;
-                    const cfDiff = resultats.cashflowReelMensuel - resultats.cashflowBICMensuel;
-                    const reelBetter = economy > 0 || (economy === 0 && cfDiff >= 0);
-                    const bestLabel = reelBetter ? "Régime Réel Simplifié" : "Micro-BIC";
-                    const bestColor = reelBetter ? "#C95B2A" : "#1A1612";
-                    const bestBg = reelBetter ? "rgba(201,91,42,0.06)" : "rgba(26,22,18,0.04)";
-                    const bestBorder = reelBetter ? "rgba(201,91,42,0.3)" : "rgba(26,22,18,0.2)";
-
-                    const Row = ({ label, val, color, bold, labelBold, bg, sep, indent }: { label: string; val: string; color?: string; bold?: boolean; labelBold?: boolean; bg?: string; sep?: boolean; indent?: boolean }) => (
-                      <div className={`flex justify-between items-baseline py-2.5${indent ? " pl-4" : ""}${sep ? " mt-1" : ""}`}
-                        style={{ borderTop: sep ? "1px solid rgba(26,22,18,0.09)" : undefined, background: bg, borderRadius: bg ? 5 : undefined, marginLeft: bg ? -8 : undefined, paddingLeft: bg ? (indent ? 20 : 8) : undefined, paddingRight: bg ? 8 : undefined }}>
-                        <span className="text-sm pr-3" style={{ color: labelBold ? (color ?? (indent ? "rgba(26,22,18,0.6)" : "rgba(26,22,18,0.78)")) : (indent ? "rgba(26,22,18,0.6)" : "rgba(26,22,18,0.78)"), fontWeight: labelBold ? 700 : 400, fontSize: indent ? 12 : 13 }}>{label}</span>
-                        <span className="text-sm whitespace-nowrap" style={{ fontSize: 13, fontWeight: bold ? 600 : 400, color: color ?? "#1A1612" }}>{val}</span>
-                      </div>
-                    );
-
-                    return (
-                      <>
-                        {/* Explication régimes fiscaux — disparaît après sélection */}
-                        {selectedRegime === null && showRegimeExplainer && (
-                          <div className="mb-3">
-                            <p className="text-[15px] leading-relaxed" style={{ color: "#4E1F12", margin: 0 }}>
-                              En LMNP, le choix du régime fiscal est déterminant car il impacte directement le montant de ton impôt, et donc ton cash-flow à la fin de chaque mois.<br />Il existe deux régimes :
-                            </p>
-                            <p className="text-[15px] leading-relaxed" style={{ color: "#4E1F12", margin: "8px 0 0" }}>
-                              Le <strong style={{ color: "#2A6E80" }}>Micro-BIC</strong> applique un abattement forfaitaire de <strong style={{ color: "#2A6E80" }}>50%</strong> sur tes loyers puis te donne ta base imposable.<br />
-                              Le <strong style={{ color: "#C95B2A" }}>Régime Réel</strong> déduit tes vraies charges et te permet <strong>d&apos;amortir une partie de ton bien</strong>, réduisant souvent ton impôt.{" "}
-                              Pour la majorité des investisseurs avec un crédit, le <strong style={{ color: "#C95B2A" }}>Régime Réel</strong> est plus avantageux.
-                            </p>
-                            <div className="flex justify-end mt-2">
-                              <button onClick={() => setShowRegimeExplainer(false)}
-                                className="text-[11px] font-medium px-3 py-1 rounded-md transition-opacity hover:opacity-70"
-                                style={{ color: "rgba(26,22,18,0.45)", background: "rgba(26,22,18,0.06)", border: "none" }}>
-                                − Réduire
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Recommandation banner — visible uniquement avant le choix du régime */}
-                        {selectedRegime === null && (
-                          <div className="rounded-xl px-5 py-4 mb-4" style={{ background: bestBg, border: `1.5px solid ${bestBorder}` }}>
-                            <div className="flex items-baseline flex-wrap gap-x-2">
-                              <span className="text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: "rgba(26,22,18,0.45)" }}>Régime le plus adapté à ta situation :</span>
-                              <span className="text-lg font-black" style={{ color: bestColor, letterSpacing: "-0.02em" }}>{bestLabel}</span>
-                            </div>
-                            <div className="text-base mt-1.5 font-semibold" style={{ color: reelBetter ? "#1A7A52" : "rgba(26,22,18,0.6)" }}>
-                              {reelBetter
-                                ? `${economy > 0 ? `${formatEuro(economy)}/an d'impôt économisé` : ""}${cfDiff > 0 ? `${economy > 0 ? " · " : ""}Cash-flow supérieur de ${formatEuro(cfDiff)}/mois` : ""}`
-                                : `Micro-BIC suffisant — écart d'impôt de ${formatEuro(Math.abs(economy))}/an`}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* "Fais ton choix" + tableaux */}
-                        {selectedRegime === null ? (
-                          <>
-                            <div className="text-center mb-4">
-                              <span className="text-base font-semibold" style={{ color: "#1A1612" }}>Fais ton choix de régime fiscal</span>
-                            </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                              {/* Réel — clickable */}
-                              <button type="button" onClick={() => { setSelectedRegime("reel"); scrollToAmort.current = true; }}
-                                className="rounded-xl overflow-hidden text-left w-full transition-all hover:shadow-md focus:outline-none group"
-                                style={{ border: "2px solid rgba(201,91,42,0.35)" }}>
-                                {/* Radio header */}
-                                <div className="flex items-center gap-3 px-5 py-3.5" style={{ background: "rgba(201,91,42,0.08)", borderBottom: "1px solid rgba(201,91,42,0.2)" }}>
-                                  <div className="w-5 h-5 rounded-full flex-shrink-0 flex items-center justify-center" style={{ border: "2px solid #C95B2A", background: "#fff" }}>
-                                    <div className="w-2 h-2 rounded-full opacity-0 group-hover:opacity-40 transition-opacity" style={{ background: "#C95B2A" }} />
-                                  </div>
-                                  <span className="font-bold text-[15px]" style={{ color: "#4E1F12" }}>Régime réel simplifié</span>
-                                  <span className="ml-auto text-[10px] font-bold px-2.5 py-1 rounded" style={{ background: "#C95B2A", color: "#F5F0E8" }}>RECOMMANDÉ</span>
-                                </div>
-                                <div className="px-5 pb-2" style={{ background: "#FDFAF6" }}>
-                                  <Row label="Loyers annuels" val={formatEuro(resultats.loyerAnnuel)} bold />
-                                  <Row label="Emprunt" val={`−${formatEuro(resultats.creditAnnuel)}`} color="#B03A2A" />
-                                  <div className="pl-3 pb-1.5 -mt-1">
-                                    <span className="text-[13px] font-medium" style={{ color: "rgba(26,22,18,0.5)" }}>Dont frais d&apos;emprunt : </span>
-                                    <span className="text-[13px] font-semibold" style={{ color: "#4E1F12" }}>{formatEuro(resultats.interetsAnnee1)}</span>
-                                  </div>
-                                  <Row label="Charges déductibles" val={`−${formatEuro(resultats.chargesDeductibles)}`} color="#B03A2A" />
-                                  <Row label="Amortissements" val={`−${formatEuro(resultats.amortTotal)}`} color="#8B1A1A" bold labelBold bg="rgba(139,26,26,0.05)" />
-                                  <Row label="Base imposable" val={formatEuro(resultats.baseImposableReel)} bold sep />
-                                  <Row label="Impôt estimé" val={formatEuro(resultats.impotReel)} color="#B03A2A" />
-                                  {(() => { const cfVal = resultats.cashflowReelMensuel; const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A"; return (
-                                    <div className="mt-1" style={{ borderTop: "1px solid rgba(26,22,18,0.09)" }}>
-                                      <div className="flex justify-between items-baseline py-2.5">
-                                        <span style={{ color: "rgba(26,22,18,0.78)", fontSize: 13, fontWeight: 600 }}>Cash-flow <strong>Mensuel</strong></span>
-                                        <span style={{ fontSize: 13, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span>
-                                      </div>
-                                      <div className="flex justify-between -mt-1 pb-2">
-                                        <span style={{ fontSize: 12, color: "rgba(26,22,18,0.55)" }}>Soit annuel :</span>
-                                        <span style={{ fontSize: 12, fontWeight: 600, color: cfColor }}>{formatEuro(cfVal * 12)}</span>
-                                      </div>
-                                    </div>
-                                  ); })()}
-                                </div>
-                                <div className="px-5 py-3 text-center text-sm font-semibold" style={{ background: "rgba(201,91,42,0.08)", color: "#C95B2A" }}>
-                                  Choisir ce régime →
-                                </div>
-                              </button>
-
-                              {/* Micro-BIC — clickable */}
-                              <button type="button" onClick={() => { setSelectedRegime("micro"); setSimulationValidated(true); setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50); }}
-                                className="rounded-xl overflow-hidden text-left w-full transition-all hover:shadow-md focus:outline-none group"
-                                style={{ border: "1.5px solid rgba(26,22,18,0.15)" }}>
-                                <div className="flex items-center gap-3 px-5 py-3.5" style={{ background: "#EDE7DC", borderBottom: "0.5px solid rgba(26,22,18,0.12)" }}>
-                                  <div className="w-5 h-5 rounded-full flex-shrink-0 flex items-center justify-center" style={{ border: "2px solid rgba(26,22,18,0.35)", background: "#fff" }}>
-                                    <div className="w-2 h-2 rounded-full opacity-0 group-hover:opacity-40 transition-opacity" style={{ background: "#1A1612" }} />
-                                  </div>
-                                  <span className="font-bold text-[15px]" style={{ color: "#1A1612" }}>Régime Micro-BIC</span>
-                                  <span className="ml-auto text-[10px] font-semibold px-2.5 py-1 rounded" style={{ background: "rgba(26,22,18,0.1)", color: "rgba(26,22,18,0.55)" }}>{isSaisonnier ? "ABATTEMENT 30%" : "ABATTEMENT 50%"}</span>
-                                </div>
-                                <div className="px-5 pb-2" style={{ background: "#FDFAF6" }}>
-                                  <Row label="Loyers annuels" val={formatEuro(resultats.loyerAnnuel)} bold />
-                                  <Row label="Emprunt" val={`−${formatEuro(resultats.creditAnnuel)}`} color="#B03A2A" />
-                                  <div className="pl-3 pb-1.5 -mt-1">
-                                    <span className="text-[13px] font-medium" style={{ color: "rgba(26,22,18,0.6)" }}>Dont frais d&apos;emprunt : </span>
-                                    <span className="text-[13px] font-semibold" style={{ color: "#B03A2A" }}>{formatEuro(resultats.interetsAnnee1)}</span>
-                                  </div>
-                                  {!isSaisonnier && <Row label="Ensemble des charges" val={`−${formatEuro(resultats.chargesAnnuelles + resultats.assuranceEmprunteurAnnuel)}`} color="#B03A2A" />}
-                                  <Row label={isSaisonnier ? "Base imposable (70% recettes)" : "Base imposable (50% recettes)"} val={formatEuro(resultats.baseBIC)} bold sep />
-                                  <Row label="Impôt estimé" val={formatEuro(resultats.impotBIC)} color="#B03A2A" />
-                                  {(() => { const cfVal = resultats.cashflowBICMensuel; const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A"; return (
-                                    <div className="mt-1" style={{ borderTop: "1px solid rgba(26,22,18,0.09)" }}>
-                                      <div className="flex justify-between items-baseline py-2.5">
-                                        <span style={{ color: "rgba(26,22,18,0.78)", fontSize: 13, fontWeight: 600 }}>Cash-flow <strong>Mensuel</strong></span>
-                                        <span style={{ fontSize: 13, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span>
-                                      </div>
-                                      <div className="flex justify-between -mt-1 pb-2">
-                                        <span style={{ fontSize: 12, color: "rgba(26,22,18,0.55)" }}>Soit annuel :</span>
-                                        <span style={{ fontSize: 12, fontWeight: 600, color: cfColor }}>{formatEuro(cfVal * 12)}</span>
-                                      </div>
-                                    </div>
-                                  ); })()}
-                                </div>
-                                <div className="px-5 py-3 text-center text-sm font-semibold" style={{ background: "#EDE7DC", color: "rgba(26,22,18,0.6)" }}>
-                                  Choisir ce régime →
-                                </div>
-                              </button>
-                            </div>
-
-                            {/* Projection des deux régimes dans le temps, sous les tableaux */}
-                            {renderGrapheCashflow("choix")}
-                          </>
-                        ) : (
-                          /* Un régime sélectionné — tableau unique + bouton changer */
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                            {/* Tableau du régime choisi */}
-                            <div className="rounded-xl overflow-hidden"
-                              style={{
-                                border: selectedRegime === "reel" ? "2.5px solid #C95B2A" : "2.5px solid #1A1612",
-                                boxShadow: selectedRegime === "reel" ? "0 0 0 3px rgba(201,91,42,0.12)" : "0 0 0 3px rgba(26,22,18,0.07)",
-                              }}>
-                              <div className="flex items-center gap-3 px-5 py-3.5" style={{ background: selectedRegime === "reel" ? "#C95B2A" : "#1A1612", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
-                                <div className="w-5 h-5 rounded-full flex-shrink-0 flex items-center justify-center" style={{ border: "2px solid #F5F0E8", background: "transparent" }}>
-                                  <div className="w-2.5 h-2.5 rounded-full" style={{ background: "#F5F0E8" }} />
-                                </div>
-                                <span className="font-bold text-[15px]" style={{ color: "#F5F0E8" }}>
-                                  {selectedRegime === "reel" ? "Régime réel simplifié" : "Micro-BIC"}
-                                </span>
-                                <span className="ml-auto text-[10px] font-bold px-2.5 py-1 rounded" style={{ background: "rgba(245,240,232,0.2)", color: "#F5F0E8" }}>✓ SÉLECTIONNÉ</span>
-                              </div>
-                              <div className="px-5" style={{ background: "#FDFAF6" }}>
-                                {selectedRegime === "reel" ? (
-                                  <>
-                                    <Row label="Loyers annuels" val={formatEuro(resultats.loyerAnnuel)} bold />
-                                    <Row label="Emprunt" val={`−${formatEuro(resultats.creditAnnuel)}`} color="#B03A2A" />
-                                    <div className="pl-3 -mt-1 pb-2">
-                                      <span className="text-[12px]" style={{ color: "rgba(26,22,18,0.45)" }}>Dont frais d&apos;emprunt </span>
-                                      <span className="text-[13px] font-semibold" style={{ color: "#B03A2A" }}>{formatEuro(resultats.interetsAnnee1)}</span>
-                                    </div>
-                                    <Row label="Charges déductibles" val={`−${formatEuro(resultats.chargesDeductibles)}`} color="#B03A2A" />
-                                    <Row label="Résultat avant amortissement" val={formatEuro(resultats.resultatAvantAmort)} bold color={resultats.resultatAvantAmort >= 0 ? "#1A7A52" : "#B03A2A"} sep />
-                                    <Row label="Amortissements" val={`−${formatEuro(resultats.amortTotal)}`} color="#8B1A1A" bold labelBold bg="rgba(139,26,26,0.05)" />
-                                    <Row label="Base imposable" val={formatEuro(resultats.baseImposableReel)} bold sep />
-                                    <Row label="Impôt estimé" val={formatEuro(resultats.impotReel)} color="#B03A2A" />
-                                    <Row label="Amortissement à reporter N+1" val={formatEuro(resultats.amortAReporter)} color="#B08A2A" />
-                                    {(() => { const cfVal = resultats.cashflowReelMensuel; const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A"; return (
-                                      <div className="mt-1" style={{ borderTop: "1px solid rgba(26,22,18,0.09)" }}>
-                                        <div className="flex justify-between items-baseline py-2.5">
-                                          <span style={{ color: "rgba(26,22,18,0.78)", fontSize: 13, fontWeight: 600 }}>Cash-flow <strong>Mensuel</strong></span>
-                                          <span style={{ fontSize: 13, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span>
-                                        </div>
-                                        <div className="-mt-1 pb-2">
-                                          <span style={{ fontSize: 12, color: "rgba(26,22,18,0.55)" }}>Soit annuel : </span><span style={{ fontSize: 12, color: cfColor }}>{formatEuro(cfVal * 12)}</span>
-                                        </div>
-                                      </div>
-                                    ); })()}
-                                  </>
-                                ) : (
-                                  <>
-                                    <Row label="Loyers annuels" val={formatEuro(resultats.loyerAnnuel)} bold />
-                                    <Row label="Emprunt" val={`−${formatEuro(resultats.creditAnnuel)}`} color="#B03A2A" />
-                                    <div className="pl-3 -mt-1 pb-2">
-                                      <span className="text-[12px]" style={{ color: "rgba(26,22,18,0.6)" }}>Dont frais d&apos;emprunt </span>
-                                      <span className="text-[13px] font-semibold" style={{ color: "#B03A2A" }}>{formatEuro(resultats.interetsAnnee1)}</span>
-                                    </div>
-                                    {!isSaisonnier && <Row label="Ensemble des charges" val={`−${formatEuro(resultats.chargesAnnuelles + resultats.assuranceEmprunteurAnnuel)}`} color="#B03A2A" />}
-                                    <Row label={isSaisonnier ? "Base imposable (70% recettes)" : "Base imposable (50% recettes)"} val={formatEuro(resultats.baseBIC)} bold sep />
-                                    <Row label="Impôt estimé" val={formatEuro(resultats.impotBIC)} color="#B03A2A" />
-                                    {(() => { const cfVal = resultats.cashflowBICMensuel; const cfColor = cfVal >= 0 ? "#1A7A52" : "#B03A2A"; return (
-                                      <div className="mt-1" style={{ borderTop: "1px solid rgba(26,22,18,0.09)" }}>
-                                        <div className="flex justify-between items-baseline py-2.5">
-                                          <span style={{ color: "rgba(26,22,18,0.78)", fontSize: 13, fontWeight: 600 }}>Cash-flow <strong>Mensuel</strong></span>
-                                          <span style={{ fontSize: 13, fontWeight: 700, color: cfColor }}>{formatEuro(cfVal)}</span>
-                                        </div>
-                                        <div className="-mt-1 pb-2">
-                                          <span style={{ fontSize: 12, color: "rgba(26,22,18,0.55)" }}>Soit annuel : </span><span style={{ fontSize: 12, color: cfColor }}>{formatEuro(cfVal * 12)}</span>
-                                        </div>
-                                      </div>
-                                    ); })()}
-                                  </>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Bouton changer de régime */}
-                            <div className="flex items-start pt-1">
-                              <button
-                                type="button"
-                                onClick={() => { setSelectedRegime(null); setSimulationValidated(false); }}
-                                className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-80"
-                                style={{ background: "#EDE7DC", color: selectedRegime === "reel" ? "#C95B2A" : "#1A1612", border: `1px solid ${selectedRegime === "reel" ? "rgba(201,91,42,0.25)" : "rgba(26,22,18,0.2)"}` }}>
-                                ← Changer de régime fiscal
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-
-                      </>
-                    );
-                  })()}
-
-                </div>
+                <AnalyseRentabilite r={resultats} choix={selectedRegime} tmi={form.tmi}
+                  saison={resultatsTriple ? {
+                    resultats: resultatsTriple, taux: { bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut },
+                  } : undefined}
+                  retour={() => { setEtape("montants"); window.scrollTo({ top: 0 }); }}
+                  choisir={regime => {
+                    setSelectedRegime(regime);
+                    if (regime === "reel") scrollToAmort.current = true;
+                    else scrollToValider.current = true;
+                  }}>
+                  {renderGrapheCashflow("choix")}
+                </AnalyseRentabilite>
 
                 {/* Amortissement — réel uniquement */}
                 {selectedRegime === "reel" && <div ref={amortContentRef} className="rounded-xl overflow-hidden" style={{ ...cardStyle, scrollMarginTop: "90px" }}>

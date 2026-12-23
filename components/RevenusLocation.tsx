@@ -6,6 +6,7 @@ import { occupationValide, type Occupation } from "@/lib/revenusLocation";
 
 type Props = {
   bien: string;
+  tauxNotaire: string;
   montant: string;
   modifierMontant: (valeur: string) => void;
   occupation?: Occupation;
@@ -20,7 +21,7 @@ type Props = {
 const taux = [["bas", "Bas"], ["moyen", "Moyen"], ["haut", "Haut"]] as const;
 
 export default function RevenusLocation({
-  bien, montant, modifierMontant, occupation, modifierOccupation, estime, annonce,
+  bien, tauxNotaire, montant, modifierMontant, occupation, modifierOccupation, estime, annonce,
   plafond, marche, modifierBien,
 }: Props) {
   const [edition, setEdition] = useState(false);
@@ -37,6 +38,7 @@ export default function RevenusLocation({
         <div className="flex flex-col items-center justify-between gap-3 sm:flex-row border-b border-[#4E1F12]/10 pb-4">
           <p className="text-center sm:text-left text-[clamp(1.05rem,4.6vw,1.5rem)] font-bold tracking-tight text-[#4E1F12]">
             {bien}
+            <span className="block lg:inline-block lg:ml-3 text-sm font-medium tracking-normal text-[#705C50]">Frais de notaire {tauxNotaire}</span>
           </p>
           <button type="button" onClick={modifierBien}
             className="shrink-0 flex items-center justify-center gap-2 rounded-xl border border-[#A94319] bg-[#FFF6EF] px-4 py-2.5 text-sm font-semibold text-[#923B18] hover:bg-[#FAE6D8]">
@@ -108,7 +110,6 @@ export default function RevenusLocation({
               {marche && (
                 <div className="text-sm text-[#215887]">
                   <p>Fourchette indicative <strong className="whitespace-nowrap">{marche.bas.toLocaleString("fr-FR")} à {marche.haut.toLocaleString("fr-FR")} €/mois</strong></p>
-                  <p className="text-xs text-[#705C50] mt-1">Loyers meublés · Données 2023–2024</p>
                   {Number(montant) !== marche.median && <button type="button"
                     className="mt-2 text-sm font-semibold underline underline-offset-4"
                     onClick={() => { setEdition(false); modifierMontant(String(marche.median)); }}>

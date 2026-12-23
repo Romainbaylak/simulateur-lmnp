@@ -19,7 +19,7 @@ export interface SimulationForm {
   taxeFonciere: string;
   tmi: TMI;
   // Autres charges déductibles
-  assurancePNO: string;         // Assurance PNO/GLI annuelle
+  assurancePNO: string;         // Assurance PNO/GLI en % des loyers HC
   gestionLocativePct: string;   // % gestion locative sur loyer HC
   entretienCourant: string;     // Entretien courant annuel
   comptabilite: string;         // Comptabilité LMNP annuelle
@@ -37,6 +37,8 @@ export interface Resultats {
   autresCharges: number;
   assuranceEmprunteurAnnuel: number;
   loyerAnnuel: number;
+  chargesLocatairesAnnuel: number;
+  recettesAnnuelles: number;
   amortBien: number;
   amortMobilier: number;
   amortTravaux: number;
@@ -179,7 +181,7 @@ export function computeResultats(
   return {
     investTotal, montantCredit, mensualite, creditAnnuel, interetsAnnee1,
     chargesAnnuelles, autresCharges, assuranceEmprunteurAnnuel,
-    loyerAnnuel, amortBien, amortMobilier, amortTravaux, amortNotaire, amortTotal,
+    loyerAnnuel, chargesLocatairesAnnuel, recettesAnnuelles, amortBien, amortMobilier, amortTravaux, amortNotaire, amortTotal,
     chargesDeductibles, resultatAvantAmort, baseImposableReel, impotReel, impotReelMensuel,
     amortAReporter, cashflowReelMensuel, baseBIC, impotBIC, cashflowBICMensuel,
     rendementBrut, rendementNet, rendementNetReel, rendementNetBIC,

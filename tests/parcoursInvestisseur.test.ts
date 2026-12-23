@@ -11,7 +11,7 @@ test("Le détail des estimations distingue les montants repris de l’annonce", 
   assert.equal(champs.loyer, "890");
   assert.equal(champs.taxeFonciere, "550");
   assert.deepEqual(estimations.map(e => e.champ).sort(), [
-    "assurancePNO", "comptabilite", "entretienCourant", "mobilier", "notaire", "taxeFonciere",
+    "assurancePNO", "comptabilite", "notaire", "taxeFonciere",
   ]);
   for (const e of estimations) assert.equal(e.valeur, champs[e.champ]);
 });
@@ -57,4 +57,13 @@ test("Pas de fourchette fabriquée sans grille ou surface exploitable", () => {
   assert.equal(fourchetteLoyer(undefined, "ap", 45), null);
   assert.equal(fourchetteLoyer("inconnue", "ap", 45), null);
   for (const surface of [0, -1, NaN, Infinity]) assert.equal(fourchetteLoyer("paris-13", "ap", surface), null);
+});
+
+test("Le mobilier et l’entretien restent à saisir, même pour un bien neuf avec plusieurs pièces", () => {
+  for (const neuf of [false, true]) {
+    const { champs } = completerAnnonce({ ...bien, neuf, pieces: 4 });
+    assert.equal(champs.mobilier, undefined);
+    assert.equal(champs.entretienCourant, undefined);
+    assert.equal(champs.notaire, neuf ? "5000" : "15000");
+  }
 });
