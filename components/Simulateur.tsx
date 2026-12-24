@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
+import ProjectionCashflow from "./ProjectionCashflow";
 import AnalyseRentabilite, { Indicateurs } from "./AnalyseRentabilite";
 import MontantsEstimes from "./MontantsEstimes";
 import RevenusLocation from "./RevenusLocation";
@@ -670,12 +671,18 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       composants,
       amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
       isSaisonnier,
-      horizon: dureeAns + 1,
+      horizon: dureeAns + (aCredit && mode === "choix" ? 5 : 1),
     };
     const projReel = computeProjection({ ...baseParams, isMicro: false });
     const projBic = computeProjection({ ...baseParams, isMicro: true });
 
-    // Le graphe s'arrête à la dernière année de l'emprunt
+    if (mode === "choix") {
+      return <ProjectionCashflow key={dureeAns} duree={dureeAns} credit={aCredit} mobile={isMobile}
+        reel={aCredit ? projReel : projReel.slice(0, dureeAns)}
+        micro={aCredit ? projBic : projBic.slice(0, dureeAns)} />;
+    }
+
+    // Le graphe du bilan final s’arrête à la dernière année de l’emprunt
     const sReel = projReel.slice(0, dureeAns).map(y => ({ x: y.year, v: y.cashflowMensuel }));
     const sBic = projBic.slice(0, dureeAns).map(y => ({ x: y.year, v: y.cashflowMensuel }));
 
@@ -687,10 +694,9 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const cumulReel = projReel.slice(0, dureeAns).reduce((s, y) => s + y.cashflowAnnuel, 0);
     const cumulBic = projBic.slice(0, dureeAns).reduce((s, y) => s + y.cashflowAnnuel, 0);
 
-    // À l'étape du choix, les deux régimes sont toujours tracés ;
-    // sur le compte rendu, seule la courbe du régime retenu subsiste.
-    const showReel = mode === "choix" || selectedRegime !== "micro";
-    const showBic = mode === "choix" || selectedRegime !== "reel";
+    // Sur le compte rendu, seule la courbe du régime retenu subsiste.
+    const showReel = selectedRegime !== "micro";
+    const showBic = selectedRegime !== "reel";
     const visibles = [...(showReel ? sReel : []), ...(showBic ? sBic : [])];
     if (visibles.length === 0) return null;
 
@@ -792,11 +798,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       );
     }
 
-    const CaseApres = ({ label, val, color, actif }: { label: string; val: number; color: string; actif: boolean }) => (
+    const CaseApres = ({ label, val, color }: { label: string; val: number; color: string }) => (
       <div className="rounded-lg px-3 py-2.5" style={{
-        background: actif ? `${color}14` : "rgba(26,22,18,0.035)",
-        border: actif ? `1.5px solid ${color}` : "1px solid rgba(26,22,18,0.10)",
-        opacity: actif ? 1 : 0.75,
+        background: `${color}14`,
+        border: `1.5px solid ${color}`,
       }}>
         <div className="text-[11px] font-semibold" style={{ color, letterSpacing: "0.02em" }}>{label}</div>
         <div className="text-[19px] font-bold mt-0.5" style={{ color: val >= 0 ? color : "#B03A2A", letterSpacing: "-0.02em" }}>
@@ -886,8 +891,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 <div className="text-[11px] font-bold uppercase" style={{ color: "rgba(26,22,18,0.45)", letterSpacing: "0.09em", lineHeight: 1.35 }}>
                   Cash-flow estimatif<br />après emprunt
                 </div>
-                {showReel && <CaseApres label="Régime réel" val={apresReel} color={C_REEL} actif={selectedRegime !== "micro"} />}
-                {showBic && <CaseApres label="Micro-BIC" val={apresBic} color={C_BIC} actif={selectedRegime !== "reel"} />}
+                {showReel && <CaseApres label="Régime réel" val={apresReel} color={C_REEL} />}
+                {showBic && <CaseApres label="Micro-BIC" val={apresBic} color={C_BIC} />}
                 <div className="text-[10px]" style={{ color: "rgba(26,22,18,0.4)", lineHeight: 1.45 }}>
                   Dès l&apos;année {dureeAns + 1}, sans mensualité. Montant stable à loyer et charges constants.
                 </div>
@@ -2268,7 +2273,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               ) : (
               /* ─── SIMULATION ─── */
               <div className="space-y-5">
-                <AnalyseRentabilite r={resultats} choix={selectedRegime} tmi={form.tmi}
+                <AnalyseRentabilite r={resultats} choix={selectedRegime}
+                  reglages={{
+                    montant: isSaisonnier ? prixNuitee : form.loyer,
+                    duree: form.duree,
+                    modifierMontant: v => isSaisonnier ? setPrixNuitee(v) : updateField("loyer", v),
+                    modifierDuree: v => updateField("duree", v),
+                  }}
                   saison={resultatsTriple ? {
                     resultats: resultatsTriple, taux: { bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut },
                   } : undefined}

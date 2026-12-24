@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Resultats } from "@/lib/computeResultats";
 import { comparerRegimes, indicateurs, type Regime } from "@/lib/analyseRentabilite";
 import type { Occupation } from "@/lib/revenusLocation";
@@ -45,6 +45,107 @@ export function Indicateurs({ r, regime }: { r: Resultats; regime: Regime }) {
   );
 }
 
+type Reglages = {
+  montant: string;
+  duree: number;
+  modifierMontant: (valeur: string) => void;
+  modifierDuree: (annees: number) => void;
+};
+
+function ReglagesAnalyse({ montant, duree, modifierMontant, modifierDuree, saisonnier, credit }:
+  Reglages & { saisonnier: boolean; credit: boolean }) {
+  // Une saisie temporairement vide ne doit pas faire quitter la page d’analyse.
+  const [saisie, setSaisie] = useState<string | null>(null);
+  const [plafond, setPlafond] = useState(() => Math.ceil(Number(montant) * 2));
+  const titre = saisonnier ? "Prix par nuit" : "Loyer hors charges";
+  const unite = saisonnier ? "€/nuit" : "€/mois";
+  const invalide = saisie !== null && !(Number(saisie) >= 0.01);
+  return (
+    <div className="grid gap-3 md:grid-cols-2 md:gap-10 px-4 sm:px-5 py-3 bg-[#FFFCF7] rounded-2xl border border-[#4E1F12]/10 text-[#4E1F12]">
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-sm font-semibold" htmlFor="loyer-analyse">{titre}</label>
+          <div className="flex items-baseline gap-1 px-2 py-1 bg-white rounded-lg border border-[#4E1F12]/20 focus-within:ring-2 focus-within:ring-[#C25424]">
+            <input id="loyer-analyse" type="number" inputMode="decimal" min="0.01" step="0.01"
+              className="w-[8ch] font-bold text-right outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+              value={saisie ?? montant} aria-invalid={invalide}
+              onFocus={e => e.currentTarget.select()}
+              onChange={e => {
+                const v = e.currentTarget.value;
+                setSaisie(v);
+                if (Number(v) >= 0.01) modifierMontant(v);
+              }}
+              onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+              onBlur={() => {
+                if (Number(montant) > plafond) setPlafond(Math.ceil(Number(montant) * 1.5));
+                setSaisie(null);
+              }} />
+            <span className="text-sm">{unite}</span>
+          </div>
+        </div>
+        <input type="range" min={1} max={Math.max(1, plafond, Number(montant))} step={1} value={montant}
+          aria-label={saisonnier ? "Ajuster le prix par nuit" : "Ajuster le loyer"}
+          className="block h-6 mt-1 w-full cursor-pointer accent-[#BC4D1D]"
+          onChange={e => { setSaisie(null); modifierMontant(e.target.value); }} />
+        {invalide && <p role="status" className="text-xs text-[#8A2E20]">Entrez un montant positif. Le calcul conserve la dernière valeur valide.</p>}
+      </div>
+      {credit ? (
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="duree-analyse" className="text-sm font-semibold">Durée de l’emprunt</label>
+            <select id="duree-analyse" value={duree} onChange={e => modifierDuree(Number(e.target.value))}
+              className="bg-white font-bold rounded-lg min-h-9 px-2 border border-[#4E1F12]/20">
+              {Array.from({ length: 24 }, (_, i) => <option key={i} value={i + 7}>{i + 7} ans</option>)}
+            </select>
+          </div>
+          <input type="range" min={7} max={30} step={1} value={duree}
+            aria-label="Ajuster la durée de l’emprunt" aria-valuetext={duree + " ans"}
+            className="block h-6 mt-1 w-full cursor-pointer accent-[#BC4D1D]"
+            onChange={e => modifierDuree(Number(e.target.value))} />
+        </div>
+      ) : <p className="text-sm font-medium self-center md:text-right">Achat sans emprunt</p>}
+    </div>
+  );
+}
+
+function SyntheseMensuelle({ r, regime }: { r: Resultats; regime: Regime }) {
+  const { rendement, cashflow, impot, emprunt, charges } = indicateurs(r, regime);
+  const valeurs = [
+    { titre: "Rendement brut", annuel: r.rendementBrut, format: pct },
+    { titre: "Rendement net", annuel: rendement, format: pct },
+    { titre: r.chargesLocatairesAnnuel ? "Revenus charges comprises" : "Revenus locatifs", annuel: r.recettesAnnuelles, format: euro },
+    { titre: "Emprunt", annuel: emprunt, format: euro },
+    { titre: "Charges", annuel: charges, format: euro },
+    { titre: "Impôt estimé", annuel: impot, format: euro },
+  ];
+  return (
+    <dl aria-label="Indicateurs de la première année" aria-live="polite"
+      className="grid grid-cols-2 md:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.2fr)] gap-2 lg:gap-3 text-[#4E1F12] tabular-nums">
+      {valeurs.map(({ titre, annuel, format }, i) => (
+        <div key={titre} className={"rounded-2xl px-3 py-2 md:p-3 lg:px-5 lg:py-4 border border-[#4E1F12]/10 " +
+          (i === 1 ? "bg-[#4E1F12] text-[#FFFCF7]" : "bg-[#FFFCF7]")}>
+          <dt className="text-[13px] lg:text-base font-medium">{titre}</dt>
+          <dd className="font-bold tracking-tight text-[clamp(1.15rem,2.4vw,1.9rem)] leading-tight mt-1 [overflow-wrap:anywhere]">
+            {format(annuel / 12)}<span className="ml-1 text-xs lg:text-sm font-medium tracking-normal">/mois</span>
+          </dd>
+          <dd className="text-xs lg:text-sm opacity-85 mt-1">{format(annuel)} /an</dd>
+        </div>
+      ))}
+      <div className={"col-start-2 row-start-2 row-span-4 md:col-start-4 md:row-start-1 md:row-span-2 flex flex-col justify-center rounded-2xl p-3 lg:p-6 border " +
+        (cashflow >= 0 ? "bg-[#E1ECE3] border-[#175639]/20 text-[#175639]" : "bg-[#F9E6DA] border-[#863114]/15 text-[#863114]")}>
+        <dt className="text-lg lg:text-xl font-semibold">Cash-flow</dt>
+        <dd className="mt-2 text-[clamp(1.35rem,3vw,2.4rem)] font-bold leading-tight tracking-tight [overflow-wrap:anywhere]">
+          {euro(cashflow)}<span className="text-sm ml-1 font-medium tracking-normal">/mois</span>
+        </dd>
+        <dd className="mt-1 text-sm lg:text-base">{euro(cashflow * 12)} /an</dd>
+        <dd className="border-t border-[#4E1F12]/15 pt-3 mt-4 text-sm leading-relaxed">
+          Revenus <span className="whitespace-nowrap">− emprunt</span> <span className="whitespace-nowrap">− charges</span> <span className="whitespace-nowrap">− impôt</span>
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function DetailFiscal({ r, abattement }: { r: Resultats; abattement: number }) {
   const lignes = [
     ["Loyers hors charges", r.loyerAnnuel, r.loyerAnnuel],
@@ -63,10 +164,10 @@ function DetailFiscal({ r, abattement }: { r: Resultats; abattement: number }) {
     ["Cash-flow annuel", r.cashflowReelMensuel * 12, r.cashflowBICMensuel * 12],
   ] as const;
   return (
-    <table className="w-full text-xs sm:text-sm text-right tabular-nums">
-      <thead><tr><th className="text-left py-2">Première année</th><th className="w-1/4">Réel</th><th className="w-1/4">Micro-BIC</th></tr></thead>
+    <table className="mt-3 w-full text-xs sm:text-sm text-right tabular-nums">
+      <thead className="bg-[#F5F0E8]"><tr><th className="text-left py-2 pl-1">Première année</th><th className="w-1/4">Réel</th><th className="w-1/4">Micro-BIC</th></tr></thead>
       <tbody>{lignes.map(([nom, reel, micro]) => (
-        <tr key={nom} className="border-t border-[#4E1F12]/10">
+        <tr key={nom} className="border-t border-[#4E1F12]/10 last:bg-[#F5F0E8]">
           <th scope="row" className="text-left font-normal py-2 pr-1">{nom}</th>
           {[reel, micro].map((n, i) => <td key={i} className="pl-1 font-medium">{n == null ? "—" : euro(n)}</td>)}
         </tr>
@@ -78,14 +179,14 @@ function DetailFiscal({ r, abattement }: { r: Resultats; abattement: number }) {
 interface Props {
   r: Resultats;
   saison?: { taux: Occupation; resultats: Record<keyof Occupation, Resultats | null> };
-  tmi: number;
+  reglages: Reglages;
   choix: Regime | null;
   choisir: (regime: Regime) => void;
   retour: () => void;
   children: ReactNode;
 }
 
-export default function AnalyseRentabilite({ r, saison, tmi, choix, choisir, retour, children }: Props) {
+export default function AnalyseRentabilite({ r, saison, reglages, choix, choisir, retour, children }: Props) {
   const { meilleur, economie } = comparerRegimes(r);
   const affiche = choix ?? meilleur ?? "reel";
   const abattement = saison ? 30 : 50;
@@ -100,13 +201,10 @@ export default function AnalyseRentabilite({ r, saison, tmi, choix, choisir, ret
           ← Modifier les montants
         </button>
       </div>
-      <Indicateurs r={r} regime={affiche} />
+      <ReglagesAnalyse {...reglages} saisonnier={!!saison} credit={r.montantCredit > 0} />
+      <SyntheseMensuelle r={r} regime={affiche} />
       <section aria-labelledby="titre-regimes" className="rounded-3xl border border-[#4E1F12]/10 bg-[#FFFCF7] p-4 sm:p-6 text-[#4E1F12]">
         <h2 id="titre-regimes" className="font-semibold tracking-tight text-xl sm:text-2xl">Quel régime fiscal choisir ?</h2>
-        <p className="mt-1.5 text-sm sm:text-base text-[#1A6246]">
-          {meilleur ? <>Avec le <strong>{meilleur === "reel" ? "régime réel" : "Micro-BIC"}</strong>, vous économiseriez <strong>{euro(economie)} d’impôt</strong> la première année.</>
-            : "Les deux régimes donnent le même impôt estimé la première année."}
-        </p>
         <div className="grid md:grid-cols-2 gap-3 my-4">
           {(["reel", "micro"] as const).map(regime => {
             const actif = choix === regime;
@@ -114,25 +212,35 @@ export default function AnalyseRentabilite({ r, saison, tmi, choix, choisir, ret
             return (
               <button type="button" key={regime} aria-pressed={actif} onClick={() => choisir(regime)}
                 aria-label={regime === "reel" ? "Choisir le régime réel simplifié" : "Choisir le Micro-BIC"}
-                className={"rounded-2xl p-4 sm:p-5 text-left border-2 transition-colors hover:border-[#C25424] " +
+                className={"flex flex-col rounded-2xl p-3 sm:p-5 text-left border-2 transition-colors hover:border-[#C25424] " +
                   (actif ? "bg-[#FFF5ED] border-[#C25424]" : "bg-white border-[#4E1F12]/10")}>
-                <span className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="flex w-full flex-wrap items-center justify-between gap-1.5">
                   <strong className="text-base sm:text-lg">{noms[regime]}</strong>
                   {meilleur === regime && <span className="text-xs py-1 px-2.5 rounded-full bg-[#E1ECE3] text-[#175639] font-semibold">Recommandé</span>}
                 </span>
-                <span className="block text-sm mt-1 text-[#705C50]">{regime === "reel" ? "Déduction des charges réelles et des amortissements." : "Abattement de " + abattement + " % sur vos recettes."}</span>
-                <span className="flex flex-wrap gap-y-2 gap-x-6 my-4 tabular-nums">
-                  <span className="text-xs text-[#705C50]">Impôt annuel<strong className="block text-lg text-[#4E1F12]">{euro(impot)}</strong></span>
-                  <span className="text-xs text-[#705C50]">Cash-flow mensuel<strong className="block text-lg text-[#4E1F12]">{euro(cashflow)}</strong></span>
+                <span className="block flex-1 text-sm mt-1 text-[#705C50]">{regime === "reel" ? "Déduction des charges réelles et des amortissements." : "Abattement de " + abattement + " % sur vos recettes."}</span>
+                <span className="grid w-full grid-cols-2 gap-3 py-3 my-4 tabular-nums border-y border-[#4E1F12]/10">
+                  {([["Impôt", impot], ["Cash-flow", cashflow * 12]] as const).map(([label, total]) => (
+                    <span key={label} className="text-sm font-semibold">
+                      {label}
+                      <strong className="block text-[clamp(1.2rem,2.2vw,1.85rem)] leading-tight mt-1 tracking-tight [overflow-wrap:anywhere]">
+                        {euro(total / 12)}<span className="ml-1 font-medium text-xs sm:text-sm tracking-normal">/mois</span>
+                      </strong>
+                      <span className="block mt-1 font-normal text-xs sm:text-sm text-[#705C50]">{euro(total)} /an</span>
+                    </span>
+                  ))}
                 </span>
-                <span className={"block text-sm font-semibold text-center rounded-xl py-2.5 " + (actif ? "bg-[#AC451A] text-white" : "bg-[#F5F0E8] text-[#923B18]")}>
+                <span className={"block w-full text-sm font-semibold text-center rounded-xl py-2.5 " + (actif ? "bg-[#AC451A] text-white" : "bg-[#F5F0E8] text-[#923B18]")}>
                   {actif ? "✓ Régime choisi" : regime === "reel" ? "Choisir le réel" : "Choisir le Micro-BIC"}
                 </span>
               </button>
             );
           })}
         </div>
-        <p className="text-xs text-[#705C50]">Estimation sous réserve d’éligibilité. Taux marginal de {tmi} % et prélèvements sociaux de 18,6 %.</p>
+        <p role="status" className="rounded-2xl border border-[#1A6246]/30 bg-[#E7F1E9] text-[#175639] text-center text-base sm:text-lg py-4 px-4">
+          {meilleur ? <>Avec le <strong>{meilleur === "reel" ? "régime réel" : "Micro-BIC"}</strong>, vous économiseriez <strong>{euro(economie)} d’impôt</strong> la première année.</>
+            : "Les deux régimes donnent le même impôt estimé la première année."}
+        </p>
         <details className="mt-3 border-t border-[#4E1F12]/10">
           <summary className="cursor-pointer pt-3 font-semibold text-sm text-[#923B18]">{saison ? "Comparer les trois scénarios d’occupation" : "Voir le détail du calcul fiscal"}</summary>
           {saison ? (["bas", "moyen", "haut"] as const).map(cle => {
@@ -145,7 +253,7 @@ export default function AnalyseRentabilite({ r, saison, tmi, choix, choisir, ret
           }) : <DetailFiscal r={r} abattement={abattement} />}
         </details>
         {children && <details className="mt-3 border-t border-[#4E1F12]/10">
-          <summary className="cursor-pointer pt-3 text-sm text-[#923B18] font-semibold">Comparer l’évolution du cash-flow</summary>
+          <summary className="cursor-pointer pt-3 text-sm text-[#923B18] font-semibold">{r.montantCredit > 0 ? "Cash-flow pendant et après l’emprunt" : "Évolution du cash-flow"}</summary>
           {children}
         </details>}
       </section>
