@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
 import ProjectionCashflow from "./ProjectionCashflow";
+import ModeAmortissement from "./ModeAmortissement";
+import { comparerRegimes, composantsParDefaut } from "@/lib/analyseRentabilite";
 import AnalyseRentabilite, { Indicateurs } from "./AnalyseRentabilite";
 import MontantsEstimes from "./MontantsEstimes";
 import RevenusLocation from "./RevenusLocation";
@@ -82,8 +84,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   });
   const [showAutresCharges, setShowAutresCharges] = useState(false);
   const [showLoyerWarning, setShowLoyerWarning] = useState(false);
-  const [selectedRegime, setSelectedRegime] = useState<"micro" | "reel" | null>(null);
-  const [etape, setEtape] = useState<"montants" | "analyse" | "bilan">("montants");
+  const [choixManuel, setChoixManuel] = useState<"micro" | "reel" | null>(null);
+  const [etape, setEtape] = useState<"montants" | "analyse" | "amortissement" | "bilan">("montants");
 
   const [sliderMax, setSliderMax] = useState(10000);
   const [isSaisonnier, setIsSaisonnier] = useState(false);
@@ -91,7 +93,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [tauxOccBas, setTauxOccBas] = useState("20");
   const [tauxOccMoyen, setTauxOccMoyen] = useState("35");
   const [tauxOccHaut, setTauxOccHaut] = useState("45");
-  const [showAmort, setShowAmort] = useState(false);
   const [amortPct, setAmortPct] = useState(85);
   const [connectorY, setConnectorY] = useState(63);
   const [connectorTopPx, setConnectorTopPx] = useState(0);
@@ -104,18 +105,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [amortDureeMobilier, setAmortDureeMobilier] = useState(10);
   const [amortDureeTravaux, setAmortDureeTravaux] = useState(20);
   const [amortDureeNotaire, setAmortDureeNotaire] = useState(25);
-  const [inputMobilier, setInputMobilier] = useState("10");
-  const [inputTravaux, setInputTravaux] = useState("20");
-  const [inputNotaire, setInputNotaire] = useState("25");
-  const [showDetailsEnsemble, setShowDetailsEnsemble] = useState(false);
-  const [showDetailsComposant, setShowDetailsComposant] = useState(false);
-  const [composants, setComposants] = useState([
-    { label: "Bâti / Gros œuvre", pct: 45, duree: 40 },
-    { label: "Toiture", pct: 15, duree: 25 },
-    { label: "Aménagement intérieur", pct: 20, duree: 15 },
-    { label: "Électricité", pct: 10, duree: 20 },
-    { label: "Étanchéité", pct: 10, duree: 20 },
-  ]);
+  const [composants, setComposants] = useState(composantsParDefaut);
   const [showResults, setShowResults] = useState(false);
 
   // ── Import d'annonce ──────────────────────────────────────────────────
@@ -154,7 +144,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const compterAuPremierCalcul = useRef(false);
   const [showPayPopup, setShowPayPopup] = useState(false);
   const [showSimLimite, setShowSimLimite] = useState(false);
-  const [showAmortRequired, setShowAmortRequired] = useState(false);
   const [showAmortLimite, setShowAmortLimite] = useState(false);
   const [showPDFStarter, setShowPDFStarter] = useState(false);
   const [pdfWeekCount, setPdfWeekCount] = useState(0);
@@ -203,12 +192,16 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       if (d.tauxOccHaut != null) setTauxOccHaut(d.tauxOccHaut);
       if (d.amortPct != null) setAmortPct(d.amortPct);
       if (d.amortMode != null) setAmortMode(d.amortMode);
-      if (d.amortDureeEnsemble != null) setAmortDureeEnsemble(d.amortDureeEnsemble);
-      if (d.amortDureeMobilier != null) { setAmortDureeMobilier(d.amortDureeMobilier); setInputMobilier(String(d.amortDureeMobilier)); }
-      if (d.amortDureeTravaux != null) { setAmortDureeTravaux(d.amortDureeTravaux); setInputTravaux(String(d.amortDureeTravaux)); }
-      if (d.amortDureeNotaire != null) { setAmortDureeNotaire(d.amortDureeNotaire); setInputNotaire(String(d.amortDureeNotaire)); }
-      if (d.composants?.length) setComposants(d.composants);
-      if (d.selectedRegime != null) setSelectedRegime(d.selectedRegime);
+      if (d.amortDureeEnsemble >= 5 && d.amortDureeEnsemble <= 100) setAmortDureeEnsemble(d.amortDureeEnsemble);
+      if (d.amortDureeMobilier != null) setAmortDureeMobilier(d.amortDureeMobilier);
+      if (d.amortDureeTravaux != null) setAmortDureeTravaux(d.amortDureeTravaux);
+      if (d.amortDureeNotaire != null) setAmortDureeNotaire(d.amortDureeNotaire);
+      if (Array.isArray(d.composants) && d.composants.every((c: typeof composants[number]) =>
+        Number.isInteger(c.duree) && c.duree > 0 && c.duree <= 100 && Number.isInteger(c.pct) && c.pct >= 0
+      ) && d.composants.reduce((total: number, c: typeof composants[number]) => total + c.pct, 0) === 100) {
+        setComposants(d.composants);
+      }
+      if (d.selectedRegime != null) setChoixManuel(d.selectedRegime);
 
       // Reprendre les valeurs sauvegardées sans décompter une nouvelle simulation.
       if (params.get("open") === "1") {
@@ -233,13 +226,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
         form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
         amortPct, amortMode, amortDureeEnsemble,
         amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
-        composants, selectedRegime, annonceLue, estimations,
+        composants, selectedRegime: choixManuel, annonceLue, estimations,
       }));
     } catch { /* ignore */ }
   }, [brouillonLu, form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
       amortPct, amortMode, amortDureeEnsemble,
       amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
-      composants, selectedRegime, annonceLue, estimations]);
+      composants, choixManuel, annonceLue, estimations]);
 
   // Un seul calcul pour la saisie, les ajustements et les simulations rouvertes.
   // Une saisie incomplète ne doit jamais afficher les chiffres du tarif précédent.
@@ -259,9 +252,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   }, [showResults, formCalcul, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
       amortPct, amortMode, amortDureeEnsemble, composants, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire]);
 
+  // Sans choix explicite, le régime suit le meilleur cash-flow de l’année 1.
+  const selectedRegime = choixManuel ?? (resultats ? comparerRegimes(resultats).meilleur : null) ?? "reel";
+
   // Mesure précise de la position de la ligne Amortissements pour la flèche et le décalage du panneau droit
   useEffect(() => {
-    if (selectedRegime !== "reel" || isSaisonnier) return;
+    if (etape !== "bilan" || selectedRegime !== "reel" || isSaisonnier) return;
     const update = () => {
       if (!amortRowRef.current || !connectorAreaRef.current) return;
       const rowRect = amortRowRef.current.getBoundingClientRect();
@@ -281,7 +277,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const timer = setTimeout(update, 100);
     window.addEventListener("resize", update);
     return () => { clearTimeout(timer); window.removeEventListener("resize", update); };
-  }, [resultats, selectedRegime, amortMode, isSaisonnier]);
+  }, [resultats, selectedRegime, amortMode, isSaisonnier, etape]);
 
   // Helpers pour lire le plan et les compteurs localStorage
   const isAmortBlocked = (): boolean => {
@@ -346,38 +342,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const diff = d.getDate() - day + (day === 0 ? -6 : 1);
     return new Date(d.setDate(diff)).toISOString().slice(0, 10);
   };
-  const pdfButtonsRef = useRef<HTMLDivElement>(null);
-  const amortContentRef = useRef<HTMLDivElement>(null);
-  const validerRef = useRef<HTMLDivElement>(null);
-
-  // Flags pour déclencher un scroll après le prochain rendu React
-  const scrollToValider = useRef(false);
-  const scrollToPdf = useRef(false);
-  const scrollToAmort = useRef(false);
-
   useEffect(() => {
     if (etape === "analyse" && resultats && compterAuPremierCalcul.current) {
       compterAuPremierCalcul.current = false;
       incrementSimDayCount();
-    }
-    if (scrollToPdf.current) {
-      scrollToPdf.current = false;
-      pdfButtonsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-    if (scrollToAmort.current) {
-      scrollToAmort.current = false;
-      if (amortContentRef.current) {
-        const top = amortContentRef.current.getBoundingClientRect().top + window.scrollY - 120;
-        window.scrollTo({ top, behavior: "smooth" });
-      }
-    }
-    if (scrollToValider.current) {
-      scrollToValider.current = false;
-      if (validerRef.current) {
-        const rect = validerRef.current.getBoundingClientRect();
-        const top = window.scrollY + rect.bottom - window.innerHeight + 32;
-        window.scrollTo({ top, behavior: "smooth" });
-      }
     }
   });
 
@@ -425,7 +393,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     setSliderMax(Math.max(200, 2 * Number(f.loyer || 1000)));
     setShowResults(true);
     onShowResults?.(true);
-    setSelectedRegime(null);
+    setChoixManuel(null);
     setEtape("montants");
     window.scrollTo({ top: 0 });
   };
@@ -464,7 +432,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     setIsSaisonnier(false);
     setPrixNuitee("");
     setShowResults(false);
-    setSelectedRegime(null);
+    setChoixManuel(null);
     setAnnonceLue(a);
     setEstimations(estims);
   };
@@ -583,12 +551,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       : defaut;
 
   const handleAjuster = () => {
-    if (selectedRegime === "reel" && amortMode === null) {
-      scrollToAmort.current = true;
-      setShowAmortRequired(true);
-      setTimeout(() => setShowAmortRequired(false), 3000);
-      return;
-    }
     setEtape("bilan");
     setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50);
   };
@@ -671,15 +633,14 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       composants,
       amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
       isSaisonnier,
-      horizon: dureeAns + (aCredit && mode === "choix" ? 5 : 1),
+      horizon: dureeAns + 1,
     };
     const projReel = computeProjection({ ...baseParams, isMicro: false });
     const projBic = computeProjection({ ...baseParams, isMicro: true });
 
     if (mode === "choix") {
       return <ProjectionCashflow key={dureeAns} duree={dureeAns} credit={aCredit} mobile={isMobile}
-        reel={aCredit ? projReel : projReel.slice(0, dureeAns)}
-        micro={aCredit ? projBic : projBic.slice(0, dureeAns)} />;
+        reel={projReel} micro={projBic} />;
     }
 
     // Le graphe du bilan final s’arrête à la dernière année de l’emprunt
@@ -1564,7 +1525,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <>
               {etape === "bilan" ? (
               /* ─── PAGE FINALE ─── */
-              <div className="space-y-5" ref={pdfButtonsRef}>
+              <div className="space-y-5">
                 {/* Bouton retour */}
                 <div>
                   <button onClick={() => { setEtape("analyse"); window.scrollTo({ top: 0 }); }}
@@ -1973,7 +1934,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                                       <FRow tight label="Emprunt" val={`−${formatEuro(r.creditAnnuel)}`} color="#B03A2A" />
                                       <FRow tight label="Charges déduct." val={`−${formatEuro(r.chargesDeductibles)}`} color="#B03A2A" />
                                       <FRow tight label="Résultat avant amort." val={formatEuro(r.resultatAvantAmort)} bold sep color={r.resultatAvantAmort >= 0 ? "#1A7A52" : "#B03A2A"} />
-                                      <FRow tight label="Amortissements" val={`−${formatEuro(r.amortTotal)}`} color="#8B1A1A" bold labelBold bg="rgba(139,26,26,0.05)" />
+                                      <FRow tight label="Amortissement déduit" val={`−${formatEuro(r.amortTotal - r.amortAReporter)}`} color="#8B1A1A" bold labelBold bg="rgba(139,26,26,0.05)" />
                                       <FRow tight label="Base imposable" val={formatEuro(r.baseImposableReel)} bold sep color={r.baseImposableReel === 0 ? "#1A7A52" : "#1A1612"} />
                                       <FRow tight label="Impôt estimé" val={formatEuro(r.impotReel)} color="#B03A2A" />
                                       {(() => { const cfColor = cf >= 0 ? "#1A7A52" : "#B03A2A"; return (
@@ -2052,8 +2013,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                               <FRow label="Résultat avant amortissement" val={formatEuro(resultats.resultatAvantAmort)} bold color={resultats.resultatAvantAmort >= 0 ? "#1A7A52" : "#B03A2A"} sep />
                               <div ref={amortRowRef} className="flex justify-between items-center py-2.5"
                                 style={{ background: "rgba(42,112,128,0.09)", borderRadius: "3px 0 0 3px", marginLeft: -8, marginRight: -20, paddingLeft: 8, paddingRight: 8, borderTop: "2px solid #2A7080", borderBottom: "2px solid #2A7080", borderLeft: "2px solid #2A7080" }}>
-                                <span style={{ color: "rgba(26,22,18,0.78)", fontSize: 13, fontWeight: 700 }}>Amortissements</span>
-                                <span className="whitespace-nowrap" style={{ fontSize: 13, fontWeight: 700, color: "#2A7080" }}>{`−${formatEuro(resultats.amortTotal)}`}</span>
+                                <span style={{ color: "rgba(26,22,18,0.78)", fontSize: 13, fontWeight: 700 }}>Amortissement déduit</span>
+                                <span className="whitespace-nowrap" style={{ fontSize: 13, fontWeight: 700, color: "#2A7080" }}>{`−${formatEuro(resultats.amortTotal - resultats.amortAReporter)}`}</span>
                               </div>
                               <FRow label="Base imposable" val={formatEuro(resultats.baseImposableReel)} bold sep />
                               <FRow label="Impôt estimé" val={formatEuro(resultats.impotReel)} color="#B03A2A" />
@@ -2270,6 +2231,19 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                   </button>
                 </div>
               </div>
+              ) : etape === "amortissement" ? (
+                <ModeAmortissement form={form} r={resultats}
+                  mode={amortMode ?? "ensemble"} choisir={setAmortMode}
+                  part={amortPct} modifierPart={setAmortPct}
+                  duree={amortDureeEnsemble} modifierDuree={setAmortDureeEnsemble}
+                  composants={composants} modifierComposants={setComposants}
+                  autres={[
+                    { nom: "Mobilier", montant: Number(form.mobilier), duree: amortDureeMobilier, modifier: setAmortDureeMobilier },
+                    { nom: "Travaux", montant: Number(form.travaux), duree: amortDureeTravaux, modifier: setAmortDureeTravaux },
+                    { nom: "Frais de notaire", montant: Number(form.notaire), duree: amortDureeNotaire, modifier: setAmortDureeNotaire },
+                  ]}
+                  retour={() => { setEtape("analyse"); window.scrollTo({ top: 0 }); }}
+                  valider={handleAjuster} />
               ) : (
               /* ─── SIMULATION ─── */
               <div className="space-y-5">
@@ -2284,422 +2258,27 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                     resultats: resultatsTriple, taux: { bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut },
                   } : undefined}
                   retour={() => { setEtape("montants"); window.scrollTo({ top: 0 }); }}
-                  choisir={regime => {
-                    setSelectedRegime(regime);
-                    if (regime === "reel") scrollToAmort.current = true;
-                    else scrollToValider.current = true;
-                  }}>
+                  choisir={setChoixManuel}>
                   {renderGrapheCashflow("choix")}
                 </AnalyseRentabilite>
 
-                {/* Amortissement — réel uniquement */}
-                {selectedRegime === "reel" && <div ref={amortContentRef} className="rounded-xl overflow-hidden" style={{ ...cardStyle, scrollMarginTop: "90px" }}>
-                  {/* En-tête L'Amortissement */}
-                  <div className="px-6 py-4 flex items-center gap-3" style={{ background: "linear-gradient(90deg, #4E1F12 0%, #7A2E15 100%)" }}>
-                    <div className="text-xl font-black tracking-tight" style={{ color: "#F5F0E8" }}>L&apos;Amortissement LMNP</div>
-                    <div className="text-sm font-medium" style={{ color: "rgba(245,240,232,0.55)" }}>· Régime réel simplifié</div>
-                  </div>
-                  <div className="px-5 pt-5 pb-5 space-y-5">
-
-                      {/* Bloc unifié : explication + valeur amort + méthodes + boutons */}
-                      {(() => {
-                        const prixVal2 = parseFloat(form.prix) || 0;
-                        const valAmort2 = prixVal2 * amortPct / 100;
-                        return (
-                          <>
-                          <div>
-                            {/* Explication principale */}
-                            <p className="text-[15px] leading-relaxed" style={{ color: "#4E1F12" }}>
-                              En LMNP au réel, tu peux donc amortir ton bien chaque année qui vient réduire ta base imposable.{" "}
-                              Tu peux amortir uniquement{" "}
-                              <strong>la partie Bâti de ton bien mais qui représente déjà <span style={{ color: "#C95B2A" }}>~{amortPct}%</span> <span style={{ color: "#C95B2A" }}>(ajustable)</span> de sa valeur</strong>.{" "}
-                              Le terrain, les {100 - amortPct}% restants, ne s&apos;amortit pas.
-                            </p>
-
-                            {/* Calcul en ligne — formule mathématique */}
-                            <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
-                              <span className="text-[16px] font-medium" style={{ color: "#4E1F12" }}>Prix du bien</span>
-                              <span className="text-[16px] font-bold" style={{ color: "#1A1612" }}>{formatEuro(prixVal2)}</span>
-                              <span className="text-[18px] font-light" style={{ color: "rgba(26,22,18,0.35)" }}>×</span>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[16px] font-medium" style={{ color: "#4E1F12" }}>Part amortissable</span>
-                                <input type="number" min={0} max={100} value={amortPct}
-                                  onChange={e => {
-                                    const v = Math.min(100, Math.max(0, parseInt(e.target.value) || 0));
-                                    e.target.value = String(v);
-                                    setAmortPct(v);
-                                  }}
-                                  className="w-12 text-center text-[16px] font-bold rounded-md focus:outline-none focus:ring-2 focus:ring-[#C95B2A]"
-                                  style={{ ...INPUT_STYLE, color: "#C95B2A" }} />
-                                <span className="text-[16px] font-bold" style={{ color: "#C95B2A" }}>%</span>
-                              </div>
-                              <span className="text-[18px] font-light" style={{ color: "rgba(26,22,18,0.35)" }}>=</span>
-                              <div className="flex items-center gap-2 px-3 py-1 rounded-lg" style={{ background: "rgba(201,91,42,0.08)", border: "1.5px solid rgba(201,91,42,0.25)" }}>
-                                <span className="text-[16px] font-medium" style={{ color: "#4E1F12" }}>Valeur amortissable</span>
-                                <span className="text-[16px] font-black" style={{ color: "#C95B2A", letterSpacing: "-0.02em" }}>{formatEuro(valAmort2)}</span>
-                              </div>
-                            </div>
-
-                            {/* Titre choix type amortissement */}
-                            <div className="text-center mt-14 mb-4">
-                              <span className="text-base font-semibold" style={{ color: "#1A1612" }}>Fais ton choix de méthode d&apos;Amortissement</span>
-                            </div>
-
-                            {/* Explication méthodes */}
-                            <div className="mb-6">
-                              <p className="text-[15px] leading-relaxed" style={{ color: "#4E1F12", margin: 0 }}>
-                                Le choix de ta méthode d&apos;amortissement influence directement le montant que tu pourras déduire chaque année — et donc ton impôt.{" "}
-                                La <strong>méthode par composants</strong> est plus précise et fiscalement optimisée.{" "}
-                                La <strong>méthode globale</strong> est plus simple et s&apos;applique aux petits biens (en dessous de 200 000 €).{" "}
-                                Clique sur <strong>&ldquo;Détails&rdquo;</strong> sous chaque option pour voir comment chaque méthode fonctionne.
-                              </p>
-                            </div>
-
-
-                            {/* Grille 2 colonnes : Composant | Global */}
-                            <div ref={amortContentRef} className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-12" style={{ scrollMarginTop: "80px" }}>
-
-                              {/* ── Colonne Par Composant ── */}
-                              <div className="space-y-3">
-                                {amortMode !== "ensemble" ? (() => {
-                                  const totalPct = composants.reduce((s, c) => s + c.pct, 0);
-                                  const C2 = "#2A7080";
-                                  const inputCls = "w-14 px-2 py-1.5 text-sm rounded-md text-center text-[#1A1612] focus:outline-none focus:ring-1 focus:ring-[#2A7080] [appearance:none] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]";
-                                  return (
-                                    <div onClick={() => { setAmortMode("composant"); scrollToValider.current = true; }} className="cursor-pointer rounded-xl overflow-hidden transition-all"
-                                      style={{
-                                        border: amortMode === "composant" ? `2px solid ${C2}` : "1.5px solid rgba(42,112,128,0.2)",
-                                        boxShadow: amortMode === "composant" ? "0 0 0 3px rgba(42,112,128,0.1)" : "none",
-                                      }}>
-                                      {/* Header — radio + label + valeur amortissable */}
-                                      <div className="px-5 py-3.5 flex items-center gap-3 transition-all"
-                                        style={{ background: amortMode === "composant" ? C2 : "rgba(42,112,128,0.07)", borderBottom: "1px solid rgba(42,112,128,0.15)" }}>
-                                        <div className="w-5 h-5 rounded-full flex-shrink-0 flex items-center justify-center"
-                                          style={{ border: `2px solid ${amortMode === "composant" ? "#F5F0E8" : C2}` }}>
-                                          {amortMode === "composant" && <div className="w-2.5 h-2.5 rounded-full" style={{ background: "#F5F0E8" }} />}
-                                        </div>
-                                        <span className="font-bold text-[14px] flex-1" style={{ color: amortMode === "composant" ? "#F5F0E8" : C2 }}>
-                                          Amortissement par Composant
-                                        </span>
-                                        <div className="text-right">
-                                          <div className="text-[10px] uppercase tracking-wider font-semibold mb-0.5"
-                                            style={{ color: amortMode === "composant" ? "rgba(245,240,232,0.65)" : "rgba(42,112,128,0.6)" }}>Val. amortissable</div>
-                                          <div className="text-[15px] font-bold"
-                                            style={{ color: amortMode === "composant" ? "#F5F0E8" : C2 }}>{formatEuro(valAmort2)}</div>
-                                        </div>
-                                      </div>
-                                      {/* ── Tableau unique — layout adapté par JS (isMobile) ── */}
-                                      {isMobile ? (
-                                        <div style={{ display: "grid", gridTemplateColumns: "1fr 80px 80px 64px", columnGap: 4 }}>
-                                          {[
-                                            { label: "Composant", align: "left" as const },
-                                            { label: "% / Valeur", align: "center" as const },
-                                            { label: "Durée", align: "center" as const },
-                                            { label: "/ an", align: "center" as const },
-                                          ].map(({ label, align }) => (
-                                            <div key={label} className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
-                                              style={{ background: "rgba(42,112,128,0.08)", borderBottom: "1px solid rgba(42,112,128,0.12)", color: label === "/ an" ? C2 : "rgba(42,112,128,0.7)", textAlign: align }}>
-                                              {label}
-                                            </div>
-                                          ))}
-                                          {composants.map((c, i) => {
-                                            const val = valAmort2 * c.pct / 100;
-                                            const rowBg = i % 2 === 0 ? "#FDFAF6" : "#F8F4EE";
-                                            const border = "0.5px solid rgba(26,22,18,0.06)";
-                                            return [
-                                              <div key={`${c.label}-n`} className="px-2 flex items-center text-[12px] font-semibold" style={{ color: "#1A1612", background: rowBg, borderBottom: border, minHeight: 42 }}>{c.label}</div>,
-                                              <div key={`${c.label}-p`} className="flex flex-col items-center justify-center gap-0.5 py-1" style={{ background: rowBg, borderBottom: border }}>
-                                                <div className="flex items-center gap-0.5">
-                                                  <input type="number" min={0} max={100} value={c.pct === 0 ? "" : c.pct} placeholder="0"
-                                                    onClick={e => e.stopPropagation()}
-                                                    onChange={e => { const raw = e.target.value; const v = raw === "" ? 0 : Math.min(100, Math.max(0, parseInt(raw) || 0)); setComposants(prev => prev.map((x, j) => j === i ? { ...x, pct: v } : x)); }}
-                                                    className={inputCls} style={{ ...INPUT_STYLE, width: 38, fontSize: 12, padding: "3px 4px" }} />
-                                                  <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.5)" }}>%</span>
-                                                </div>
-                                                <span className="text-[10px] font-bold" style={{ color: C2 }}>{formatEuro(val)}</span>
-                                              </div>,
-                                              <div key={`${c.label}-d`} className="flex flex-col items-center justify-center gap-0.5 py-1" style={{ background: rowBg, borderBottom: border }}>
-                                                <div className="flex items-center gap-0.5">
-                                                  <input type="number" min={0} max={100} value={c.duree === 0 ? "" : c.duree} placeholder="0"
-                                                    onClick={e => e.stopPropagation()}
-                                                    onChange={e => { const raw = e.target.value; const v = raw === "" ? 0 : Math.min(100, Math.max(0, parseInt(raw) || 0)); setComposants(prev => prev.map((x, j) => j === i ? { ...x, duree: v } : x)); }}
-                                                    className={inputCls} style={{ ...INPUT_STYLE, width: 38, fontSize: 12, padding: "3px 4px" }} />
-                                                  <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.5)" }}>ans</span>
-                                                </div>
-                                              </div>,
-                                              <div key={`${c.label}-a`} className="flex items-center justify-center text-[12px] font-bold" style={{ color: C2, background: rowBg, borderBottom: border }}>{formatEuro(c.duree > 0 ? val / c.duree : 0)}</div>,
-                                            ];
-                                          })}
-                                          <div className="px-2 py-2 text-[13px] font-bold" style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)", color: "#1A1612" }}>Total</div>
-                                          <div className="py-2 flex items-center justify-center text-[13px] font-bold" style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)", color: totalPct === 100 ? "#1A7A52" : "#B03A2A" }}>{totalPct} %{totalPct !== 100 && " ⚠"}</div>
-                                          <div className="py-2" style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)" }} />
-                                          <div className="py-2 flex items-center justify-center text-[12px] font-bold" style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)", color: C2 }}>{formatEuro(composants.reduce((s, c) => s + (valAmort2 * c.pct / 100) / (c.duree || 1), 0))}/an</div>
-                                        </div>
-                                      ) : (
-                                        <div style={{ display: "grid", gridTemplateColumns: "1.4fr 2.2fr 1fr 1fr", columnGap: 0 }}>
-                                          {[
-                                            { label: "Composant", align: "left" as const },
-                                            { label: "Quote part en %", align: "left" as const },
-                                            { label: "Durée", align: "center" as const },
-                                            { label: "Amort / an", align: "right" as const },
-                                          ].map(({ label, align }) => (
-                                            <div key={label} className="px-3 py-2 text-[10px] font-semibold uppercase tracking-wider"
-                                              style={{ background: "rgba(42,112,128,0.08)", borderBottom: "1px solid rgba(42,112,128,0.12)", color: label === "Amort / an" ? C2 : "rgba(42,112,128,0.7)", textAlign: align }}>
-                                              {label}
-                                            </div>
-                                          ))}
-                                          {composants.map((c, i) => {
-                                            const val = valAmort2 * c.pct / 100;
-                                            const rowBg = i % 2 === 0 ? "#FDFAF6" : "#F8F4EE";
-                                            const border = "0.5px solid rgba(26,22,18,0.06)";
-                                            const amortAn = c.duree > 0 ? val / c.duree : 0;
-                                            return [
-                                              <div key={`${c.label}-n`} className="px-3 flex items-center text-[13px] font-semibold" style={{ color: "#1A1612", background: rowBg, borderBottom: border, minHeight: 48 }}>{c.label}</div>,
-                                              <div key={`${c.label}-p`} className="px-3 flex items-center gap-1.5 py-1" style={{ background: rowBg, borderBottom: border }}>
-                                                <input type="number" min={0} max={100} value={c.pct === 0 ? "" : c.pct} placeholder="0"
-                                                  onClick={e => e.stopPropagation()}
-                                                  onChange={e => { const raw = e.target.value; const v = raw === "" ? 0 : Math.min(100, Math.max(0, parseInt(raw) || 0)); setComposants(prev => prev.map((x, j) => j === i ? { ...x, pct: v } : x)); }}
-                                                  className={inputCls} style={{ ...INPUT_STYLE, width: 42, fontSize: 13, padding: "4px 5px" }} />
-                                                <span className="text-[12px]" style={{ color: "rgba(26,22,18,0.5)" }}>% soit</span>
-                                                <span className="text-[12px] font-bold" style={{ color: C2 }}>{formatEuro(val)}</span>
-                                                <span className="text-[12px]" style={{ color: "rgba(26,22,18,0.5)" }}>sur</span>
-                                              </div>,
-                                              <div key={`${c.label}-d`} className="flex items-center justify-center gap-1 py-1" style={{ background: rowBg, borderBottom: border }}>
-                                                <input type="number" min={0} max={100} value={c.duree === 0 ? "" : c.duree} placeholder="0"
-                                                  onClick={e => e.stopPropagation()}
-                                                  onChange={e => { const raw = e.target.value; const v = raw === "" ? 0 : Math.min(100, Math.max(0, parseInt(raw) || 0)); setComposants(prev => prev.map((x, j) => j === i ? { ...x, duree: v } : x)); }}
-                                                  className={inputCls} style={{ ...INPUT_STYLE, width: 42, fontSize: 13, padding: "4px 5px" }} />
-                                                <span className="text-[12px]" style={{ color: "rgba(26,22,18,0.5)" }}>ans</span>
-                                              </div>,
-                                              <div key={`${c.label}-a`} className="flex items-center justify-end px-3 text-[13px] font-bold" style={{ color: C2, background: rowBg, borderBottom: border }}>= {formatEuro(amortAn)}</div>,
-                                            ];
-                                          })}
-                                          <div className="px-3 py-2 text-[13px] font-bold" style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)", color: "#1A1612" }}>Total</div>
-                                          <div className="px-3 py-2 text-[13px] font-bold" style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)", color: totalPct === 100 ? "#1A7A52" : "#B03A2A" }}>{totalPct} %{totalPct !== 100 && " ⚠"}</div>
-                                          <div style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)" }} />
-                                          <div className="px-3 py-2 text-right text-[13px] font-bold" style={{ background: "rgba(42,112,128,0.1)", borderTop: "1px solid rgba(42,112,128,0.15)", color: C2 }}>{formatEuro(composants.reduce((s, c) => s + (valAmort2 * c.pct / 100) / (c.duree || 1), 0))}/an</div>
-                                        </div>
-                                      )}
-                                      {/* Warnings */}
-                                      {totalPct !== 100 && (
-                                        <p className="px-4 py-2 text-[13px]" style={{ color: "#B03A2A", background: "rgba(176,58,42,0.05)" }}>
-                                          ⚠ Les % doivent totaliser 100 % pour couvrir toute la valeur amortissable.
-                                        </p>
-                                      )}
-                                      {composants.some(c => c.duree === 0 && c.pct > 0) && (
-                                        <p className="px-4 py-2 text-[13px]" style={{ color: "#B03A2A", background: "rgba(176,58,42,0.05)" }}>
-                                          ⚠ La durée d&apos;amortissement ne peut pas être 0 an pour un composant avec un % &gt; 0.
-                                        </p>
-                                      )}
-                                    </div>
-                                  );
-                                })() : (
-                                  <button onClick={() => setAmortMode(null)} className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-80" style={{ background: "#EDE7DC", color: "#2A7080", border: "1px solid rgba(42,112,128,0.25)" }}>← Changer de méthode d&apos;amortissement</button>
-                                )}
-
-                                {/* Détails — tout en bas */}
-                                {amortMode !== "ensemble" && (
-                                  <div className="pt-1">
-                                    <button onClick={e => { e.stopPropagation(); setShowDetailsComposant(v => !v); }}
-                                      className="text-[11px] font-medium px-1.5 py-0.5 rounded flex items-center gap-1"
-                                      style={{ color: "#2A7080", background: "rgba(42,112,128,0.08)", border: "1px solid rgba(42,112,128,0.2)" }}>
-                                      {showDetailsComposant ? "▲" : "▼"} Détails
-                                    </button>
-                                    {showDetailsComposant && (
-                                      <div className="mt-2">
-                                        <p className="text-[13px] leading-relaxed" style={{ color: "rgba(26,22,18,0.75)" }}>
-                                          L&apos;Amortissement par Composant consiste à décomposer et distribuer la valeur du bien sur plusieurs éléments principaux : gros œuvre, toiture, installations électriques, etc.
-                                        </p>
-                                        <p className="text-[13px] leading-relaxed mt-1.5" style={{ color: "rgba(26,22,18,0.75)" }}>
-                                          Chaque composant va correspondre à un pourcentage de la valeur du bien et à une durée pour l&apos;amortir bien précise. Lors du choix de ces valeurs, il faut bien veiller à respecter les durées d&apos;utilisation normale de chaque composant, ainsi que leur proportion dans la valeur totale du logement.
-                                        </p>
-                                        <button onClick={() => setShowDetailsComposant(false)} className="mt-1 text-[11px] font-medium" style={{ color: "rgba(26,22,18,0.4)" }}>▲ Réduire</button>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* ── Colonne Global Simplifié ── */}
-                              <div className="space-y-3">
-                                {amortMode !== "composant" ? (
-                                  <div onClick={() => { setAmortMode("ensemble"); scrollToValider.current = true; }} className="cursor-pointer rounded-xl overflow-hidden transition-all"
-                                    style={{
-                                      border: amortMode === "ensemble" ? "2px solid #C95B2A" : "1.5px solid rgba(201,91,42,0.2)",
-                                      boxShadow: amortMode === "ensemble" ? "0 0 0 3px rgba(201,91,42,0.1)" : "none",
-                                    }}>
-                                    {/* Header — radio + label + valeur amortissable */}
-                                    <div className="px-5 py-3.5 flex items-center gap-3 transition-all"
-                                      style={{ background: amortMode === "ensemble" ? "#C95B2A" : "rgba(201,91,42,0.07)", borderBottom: "1px solid rgba(201,91,42,0.15)" }}>
-                                      <div className="w-5 h-5 rounded-full flex-shrink-0 flex items-center justify-center"
-                                        style={{ border: `2px solid ${amortMode === "ensemble" ? "#F5F0E8" : "#C95B2A"}` }}>
-                                        {amortMode === "ensemble" && <div className="w-2.5 h-2.5 rounded-full" style={{ background: "#F5F0E8" }} />}
-                                      </div>
-                                      <span className="font-bold text-[14px] flex-1" style={{ color: amortMode === "ensemble" ? "#F5F0E8" : "#C95B2A" }}>
-                                        Amortissement Global Simplifié
-                                      </span>
-                                      <div className="text-right">
-                                        <div className="text-[10px] uppercase tracking-wider font-semibold mb-0.5"
-                                          style={{ color: amortMode === "ensemble" ? "rgba(245,240,232,0.65)" : "rgba(201,91,42,0.6)" }}>Val. amortissable</div>
-                                        <div className="text-[15px] font-bold"
-                                          style={{ color: amortMode === "ensemble" ? "#F5F0E8" : "#C95B2A" }}>{formatEuro(valAmort2)}</div>
-                                      </div>
-                                    </div>
-                                    {/* Content — Amort/an + Pendant */}
-                                    <div className="px-5 py-4 flex items-center gap-6" style={{ background: "#FDFAF6" }}>
-                                      <div>
-                                        <div className="text-[11px] uppercase tracking-wider font-semibold mb-1" style={{ color: "#C95B2A" }}>Amortissement / an</div>
-                                        <div className="text-xl font-bold" style={{ color: "#C95B2A" }}>{formatEuro(amortDureeEnsemble > 0 ? valAmort2 / amortDureeEnsemble : 0)}</div>
-                                      </div>
-                                      <div className="w-px self-stretch" style={{ background: "rgba(201,91,42,0.15)" }} />
-                                      <div>
-                                        <div className="text-[11px] uppercase tracking-wider font-semibold mb-1" style={{ color: "rgba(26,22,18,0.4)" }}>Pendant</div>
-                                        <div className="flex items-baseline gap-1">
-                                          <input type="number" min={5} max={100} value={amortDureeEnsemble === 0 ? "" : amortDureeEnsemble}
-                                            placeholder="—"
-                                            onClick={e => e.stopPropagation()}
-                                            onChange={e => {
-                                              const raw = e.target.value;
-                                              if (raw === "") { setAmortDureeEnsemble(0); return; }
-                                              const v = parseInt(raw);
-                                              if (!isNaN(v)) setAmortDureeEnsemble(Math.min(100, v));
-                                            }}
-                                            onBlur={() => {
-                                              if (amortDureeEnsemble < 5) setAmortDureeEnsemble(5);
-                                            }}
-                                            className="w-14 text-center text-xl font-bold rounded-md focus:outline-none focus:ring-1 focus:ring-[#C95B2A] [appearance:none] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]"
-                                            style={{ ...INPUT_STYLE, color: "#1A1612" }} />
-                                          <span className="text-[15px] font-bold" style={{ color: "#1A1612" }}>ans</span>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <button onClick={() => setAmortMode(null)} className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-80" style={{ background: "#EDE7DC", color: "#C95B2A", border: "1px solid rgba(201,91,42,0.25)" }}>← Changer de méthode d&apos;amortissement</button>
-                                )}
-
-                                {/* Détails — tout en bas */}
-                                {amortMode !== "composant" && (
-                                  <div className="pt-1">
-                                    <button onClick={e => { e.stopPropagation(); setShowDetailsEnsemble(v => !v); }}
-                                      className="text-[11px] font-medium px-1.5 py-0.5 rounded flex items-center gap-1"
-                                      style={{ color: "#C95B2A", background: "rgba(201,91,42,0.08)", border: "1px solid rgba(201,91,42,0.2)" }}>
-                                      {showDetailsEnsemble ? "▲" : "▼"} Détails
-                                    </button>
-                                    {showDetailsEnsemble && (
-                                      <div className="mt-2">
-                                        <p className="text-[13px] leading-relaxed" style={{ color: "rgba(26,22,18,0.75)" }}>
-                                          L&apos;amortissement Global Simplifié consiste à amortir le bien dans son ensemble (~85% de sa valeur, hors la valeur terrain) sur la durée choisie, généralement entre 25 et 45 ans. C&apos;est la méthode la plus simple, non conventionnelle mais elle est généralement tolérée lorsqu&apos;il s&apos;agit d&apos;un petit bien seul et que la comptabilité est faite sans expert comptable.
-                                        </p>
-                                        <button onClick={() => setShowDetailsEnsemble(false)} className="mt-1 text-[11px] font-medium" style={{ color: "rgba(26,22,18,0.4)" }}>▲ Réduire</button>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          </>
-                        );
-                      })()}
-
-                      {/* Récap cards — toujours visibles dans la section amort */}
-                      <div className="text-base font-semibold mb-3 mt-2" style={{ color: "#1A1612" }}>Tu peux aussi Amortir : ton Mobilier, tes Travaux et tes Frais de Notaire</div>
-                      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                        {/* Bien */}
-                        <div className="rounded-lg p-3.5 text-center" style={{ background: "#F5F0E8", border: "0.5px solid rgba(26,22,18,0.1)" }}>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.1em] mb-1.5" style={{ color: "rgba(26,22,18,0.45)" }}>Bien</div>
-                          <div className="font-bold text-[15px]" style={{ color: "#4E1F12" }}>{formatEuro(amortBienDisplay)}/an</div>
-                          <div className="text-[12px] mt-1" style={{ color: "rgba(26,22,18,0.38)" }}>{(amortMode ?? "ensemble") === "ensemble" ? `${amortPct}% du prix · sur ${amortDureeEnsemble} ans` : `${amortPct}% · composants`}</div>
-                        </div>
-                        {/* Mobilier — éditable */}
-                        <div className="rounded-lg p-3.5 text-center" style={{ background: "#F5F0E8", border: "1px solid rgba(201,91,42,0.25)" }}>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.1em] mb-1.5" style={{ color: "rgba(26,22,18,0.45)" }}>Mobilier</div>
-                          <div className="font-bold text-[15px] mb-1" style={{ color: "#6B4226" }}>{formatEuro(amortMobilierDisplay)}/an</div>
-                          <div className="flex items-center justify-center gap-1">
-                            <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.45)" }}>sur</span>
-                            <input
-                              type="text" inputMode="numeric"
-                              value={inputMobilier}
-                              onChange={e => setInputMobilier(e.target.value.replace(/[^0-9]/g, ""))}
-                              onBlur={() => { const v = Math.min(100, Math.max(3, parseInt(inputMobilier) || 3)); setAmortDureeMobilier(v); setInputMobilier(String(v)); }}
-                              onFocus={e => e.target.select()}
-                              className="w-12 text-center text-[13px] font-bold rounded px-1 py-0.5 focus:outline-none focus:ring-1 focus:ring-[#C95B2A]"
-                              style={{ background: "rgba(201,91,42,0.12)", border: "1px solid rgba(201,91,42,0.4)", color: "#C95B2A" }}
-                            />
-                            <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.45)" }}>ans</span>
-                          </div>
-                        </div>
-                        {/* Travaux — éditable */}
-                        <div className="rounded-lg p-3.5 text-center" style={{ background: "#F5F0E8", border: "1px solid rgba(201,91,42,0.25)" }}>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.1em] mb-1.5" style={{ color: "rgba(26,22,18,0.45)" }}>Travaux</div>
-                          <div className="font-bold text-[15px] mb-1" style={{ color: "#6B4226" }}>{formatEuro(amortTravauxDisplay)}/an</div>
-                          <div className="flex items-center justify-center gap-1">
-                            <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.45)" }}>sur</span>
-                            <input
-                              type="text" inputMode="numeric"
-                              value={inputTravaux}
-                              onChange={e => setInputTravaux(e.target.value.replace(/[^0-9]/g, ""))}
-                              onBlur={() => { const v = Math.min(100, Math.max(3, parseInt(inputTravaux) || 3)); setAmortDureeTravaux(v); setInputTravaux(String(v)); }}
-                              onFocus={e => e.target.select()}
-                              className="w-12 text-center text-[13px] font-bold rounded px-1 py-0.5 focus:outline-none focus:ring-1 focus:ring-[#C95B2A]"
-                              style={{ background: "rgba(201,91,42,0.12)", border: "1px solid rgba(201,91,42,0.4)", color: "#C95B2A" }}
-                            />
-                            <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.45)" }}>ans</span>
-                          </div>
-                        </div>
-                        {/* Notaire — éditable */}
-                        <div className="rounded-lg p-3.5 text-center" style={{ background: "#F5F0E8", border: "1px solid rgba(201,91,42,0.25)" }}>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.1em] mb-1.5" style={{ color: "rgba(26,22,18,0.45)" }}>Notaire</div>
-                          <div className="font-bold text-[15px] mb-1" style={{ color: "#6B4226" }}>{formatEuro(amortNotaireDisplay)}/an</div>
-                          <div className="flex items-center justify-center gap-1">
-                            <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.45)" }}>sur</span>
-                            <input
-                              type="text" inputMode="numeric"
-                              value={inputNotaire}
-                              onChange={e => setInputNotaire(e.target.value.replace(/[^0-9]/g, ""))}
-                              onBlur={() => { const v = Math.min(100, Math.max(3, parseInt(inputNotaire) || 3)); setAmortDureeNotaire(v); setInputNotaire(String(v)); }}
-                              onFocus={e => e.target.select()}
-                              className="w-12 text-center text-[13px] font-bold rounded px-1 py-0.5 focus:outline-none focus:ring-1 focus:ring-[#C95B2A]"
-                              style={{ background: "rgba(201,91,42,0.12)", border: "1px solid rgba(201,91,42,0.4)", color: "#C95B2A" }}
-                            />
-                            <span className="text-[11px]" style={{ color: "rgba(26,22,18,0.45)" }}>ans</span>
-                          </div>
-                        </div>
-                        {/* Total */}
-                        <div className="rounded-lg p-3.5 text-center" style={{ background: "rgba(201,91,42,0.1)", border: "1.5px solid rgba(201,91,42,0.3)" }}>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.1em] mb-1.5" style={{ color: "#C95B2A" }}>Total</div>
-                          <div className="font-bold text-[15px]" style={{ color: "#C95B2A" }}>{formatEuro(amortTotalDisplay)}</div>
-                          <div className="text-[12px] mt-1" style={{ color: "rgba(26,22,18,0.38)" }}>Déductible première année</div>
-                        </div>
-                      </div>
-
-                  </div>
-                </div>}
-
-                {/* Bouton Valider — visible pour réel (après amort) et micro-BIC */}
-                {selectedRegime !== null && (
-                  <div ref={validerRef} className="flex justify-center mt-4">
-                    <button onClick={handleAjuster}
-                      className="px-10 py-4 text-base font-medium transition-opacity hover:opacity-[0.88] rounded-lg"
-                      style={{ backgroundColor: "#C95B2A", color: "#F5F0E8", letterSpacing: "0.02em" }}>
-                      Valider la simulation →
-                    </button>
-                  </div>
-                )}
-
+                <button type="button"
+                  className="block mx-auto w-full max-w-lg rounded-2xl bg-[#B54B1D] hover:bg-[#A94319] py-4 px-6 text-lg font-bold text-white"
+                  onClick={() => {
+                    setChoixManuel(selectedRegime);
+                    if (selectedRegime === "micro") { handleAjuster(); return; }
+                    setAmortMode(amortMode ?? "ensemble");
+                    setEtape("amortissement");
+                    window.scrollTo({ top: 0 });
+                  }}>
+                  {selectedRegime === "reel" ? "Mode d’amortissement" : "Valider la simulation →"}
+                </button>
               </div>
               )}
               </>
           )}
         </div>
       </div>
-      {showAmortRequired && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl text-sm font-medium shadow-lg"
-          style={{ background: "#4E1F12", color: "#F5F0E8", letterSpacing: "0.01em" }}>
-          Choisis ton type d'amortissement avant de valider
-        </div>
-      )}
       {showPayPopup && (
         <PopupPaiementUnite
           onClose={() => setShowPayPopup(false)}

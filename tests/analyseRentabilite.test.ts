@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { comparerRegimes, indicateurs } from "../lib/analyseRentabilite";
+import { comparerRegimes, composantsParDefaut, indicateurs } from "../lib/analyseRentabilite";
 import { computeProjection, computeResultats, type SimulationForm } from "../lib/computeResultats";
 import { loyerSaisonnier } from "../lib/revenusLocation";
 
@@ -46,7 +46,7 @@ test("La recommandation tient compte de l’impôt de la première année, y com
   assert.deepEqual(comparerRegimes(aCredit), { meilleur: "reel", economie: 2887 });
   const comptant = resultat({ prix: "80000", apport: "100000", notaire: "6000", loyer: "1200" });
   assert.equal(comparerRegimes(comptant).meilleur, "micro");
-  assert.deepEqual(comparerRegimes({ impotBIC: 125.1, impotReel: 125.3 }), { meilleur: null, economie: 0 });
+  assert.deepEqual(comparerRegimes({ impotBIC: 125.1, impotReel: 125.1, cashflowReelMensuel: 100, cashflowBICMensuel: 100 }), { meilleur: null, economie: 0 });
 });
 
 test("Moduler le loyer et la durée actualise les charges, les mensualités et les deux régimes", () => {
@@ -86,4 +86,34 @@ test("La projection rejoint la synthèse puis retire le prêt et son assurance d
       }
     }
   }
+});
+
+test("Le meilleur cash-flow départage les régimes même si les impôts affichés sont identiques", () => {
+  const valeurs = { impotBIC: 500.1, impotReel: 500.4, cashflowBICMensuel: -200, cashflowReelMensuel: -200.025 };
+  assert.deepEqual(comparerRegimes(valeurs), { meilleur: "micro", economie: 0 });
+  assert.equal(comparerRegimes({ ...valeurs, cashflowReelMensuel: -199.90 }).meilleur, "reel");
+});
+
+test("Au réel la part du terrain est exclue et la déduction est plafonnée au bénéfice disponible", () => {
+  const projet = { ...formulaire, prix: "200000", apport: "220000", notaire: "10000", mobilier: "4000", travaux: "6000" };
+  const global = computeResultats(projet, 800, 80, "ensemble", 25, composantsParDefaut)!;
+  assert.equal(global.amortBien, 6400);
+  assert.equal(global.amortTotal, 6400 + 400 + 300 + 400);
+  assert.equal(global.baseImposableReel, 0);
+  assert.ok(global.amortAReporter > 0);
+  assert.equal(global.amortTotal - global.amortAReporter, global.resultatAvantAmort);
+  const aCredit = resultat();
+  assert.ok(aCredit.resultatAvantAmort < 0);
+  assert.equal(aCredit.amortAReporter, aCredit.amortTotal);
+});
+
+test("Les cinq composants couvrent le bâtiment et leurs durées modifient seulement la fiscalité au réel", () => {
+  assert.equal(composantsParDefaut.reduce((s, c) => s + c.pct, 0), 100);
+  const projet = { ...formulaire, prix: "200000", apport: "250000" };
+  const parPartie = computeResultats(projet, 2000, 80, "composant", 25, composantsParDefaut)!;
+  const modifie = composantsParDefaut.map(c => c.label === "Toiture" ? { ...c, duree: 20 } : c);
+  const toiture = computeResultats(projet, 2000, 80, "composant", 25, modifie)!;
+  assert.equal(toiture.amortBien - parPartie.amortBien, 240);
+  assert.equal(toiture.cashflowBICMensuel, parPartie.cashflowBICMensuel);
+  assert.ok(toiture.cashflowReelMensuel > parPartie.cashflowReelMensuel);
 });

@@ -2,12 +2,13 @@ import type { Resultats } from "./computeResultats";
 
 export type Regime = "reel" | "micro";
 
-// Les deux scénarios utilisent les mêmes dépenses. Seul l'impôt change.
-// Comparer à l'euro affiché évite d'annoncer un avantage invisible.
-export function comparerRegimes(r: Pick<Resultats, "impotReel" | "impotBIC">) {
-  const difference = Math.round(r.impotBIC) - Math.round(r.impotReel);
+// Le choix suit les flux non arrondis. L’économie affichée correspond
+// à la différence entre les deux impôts annuels affichés à l’euro.
+export function comparerRegimes(r: Pick<Resultats, "impotReel" | "impotBIC" | "cashflowReelMensuel" | "cashflowBICMensuel">) {
+  const difference = r.cashflowReelMensuel - r.cashflowBICMensuel;
   const meilleur: Regime | null = difference > 0 ? "reel" : difference < 0 ? "micro" : null;
-  return { meilleur, economie: Math.abs(difference) };
+  const economie = Math.abs(Math.round(r.impotBIC) - Math.round(r.impotReel));
+  return { meilleur, economie };
 }
 
 export function indicateurs(r: Resultats, regime: Regime) {
@@ -20,3 +21,13 @@ export function indicateurs(r: Resultats, regime: Regime) {
     charges: r.chargesAnnuelles,
   };
 }
+
+export type Composant = { label: string; pct: number; duree: number };
+
+export const composantsParDefaut: Composant[] = [
+  { label: "Bâti / Gros œuvre", pct: 45, duree: 40 },
+  { label: "Toiture", pct: 15, duree: 25 },
+  { label: "Aménagement intérieur", pct: 20, duree: 15 },
+  { label: "Électricité", pct: 10, duree: 20 },
+  { label: "Étanchéité", pct: 10, duree: 20 },
+];

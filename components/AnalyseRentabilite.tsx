@@ -111,24 +111,29 @@ function ReglagesAnalyse({ montant, duree, modifierMontant, modifierDuree, saiso
 function SyntheseMensuelle({ r, regime }: { r: Resultats; regime: Regime }) {
   const { rendement, cashflow, impot, emprunt, charges } = indicateurs(r, regime);
   const valeurs = [
-    { titre: "Rendement brut", annuel: r.rendementBrut, format: pct },
-    { titre: "Rendement net", annuel: rendement, format: pct },
-    { titre: r.chargesLocatairesAnnuel ? "Revenus charges comprises" : "Revenus locatifs", annuel: r.recettesAnnuelles, format: euro },
-    { titre: "Emprunt", annuel: emprunt, format: euro },
-    { titre: "Charges", annuel: charges, format: euro },
-    { titre: "Impôt estimé", annuel: impot, format: euro },
-  ];
+    [r.chargesLocatairesAnnuel ? "Revenus charges comprises" : "Revenus locatifs", r.recettesAnnuelles],
+    ["Emprunt", emprunt], ["Charges", charges], ["Impôt estimé", impot],
+  ] as const;
   return (
     <dl aria-label="Indicateurs de la première année" aria-live="polite"
       className="grid grid-cols-2 md:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.2fr)] gap-2 lg:gap-3 text-[#4E1F12] tabular-nums">
-      {valeurs.map(({ titre, annuel, format }, i) => (
-        <div key={titre} className={"rounded-2xl px-3 py-2 md:p-3 lg:px-5 lg:py-4 border border-[#4E1F12]/10 " +
-          (i === 1 ? "bg-[#4E1F12] text-[#FFFCF7]" : "bg-[#FFFCF7]")}>
+      <div className="col-span-2 grid grid-cols-2 items-center rounded-2xl bg-[#4E1F12] text-[#FFFCF7] divide-x divide-white/25 py-3 lg:py-4">
+        {([["Rendement brut", r.rendementBrut], ["Rendement net", rendement]] as const).map(([titre, taux]) => (
+          <div key={titre} className="px-3 lg:px-5">
+            <dt className="text-[13px] lg:text-base font-medium">{titre}</dt>
+            <dd className="font-bold tracking-tight text-[clamp(1.25rem,2.4vw,1.9rem)] mt-1">
+              {pct(taux)}<span className="ml-1 text-xs lg:text-sm font-medium tracking-normal">/an</span>
+            </dd>
+          </div>
+        ))}
+      </div>
+      {valeurs.map(([titre, annuel]) => (
+        <div key={titre} className="bg-[#FFFCF7] rounded-2xl px-3 py-2 md:p-3 lg:px-5 lg:py-4 border border-[#4E1F12]/10">
           <dt className="text-[13px] lg:text-base font-medium">{titre}</dt>
           <dd className="font-bold tracking-tight text-[clamp(1.15rem,2.4vw,1.9rem)] leading-tight mt-1 [overflow-wrap:anywhere]">
-            {format(annuel / 12)}<span className="ml-1 text-xs lg:text-sm font-medium tracking-normal">/mois</span>
+            {euro(annuel / 12)}<span className="ml-1 text-xs lg:text-sm font-medium tracking-normal">/mois</span>
           </dd>
-          <dd className="text-xs lg:text-sm opacity-85 mt-1">{format(annuel)} /an</dd>
+          <dd className="text-xs lg:text-sm opacity-85 mt-1">{euro(annuel)} /an</dd>
         </div>
       ))}
       <div className={"col-start-2 row-start-2 row-span-4 md:col-start-4 md:row-start-1 md:row-span-2 flex flex-col justify-center rounded-2xl p-3 lg:p-6 border " +
@@ -147,32 +152,59 @@ function SyntheseMensuelle({ r, regime }: { r: Resultats; regime: Regime }) {
 }
 
 function DetailFiscal({ r, abattement }: { r: Resultats; abattement: number }) {
-  const lignes = [
-    ["Loyers hors charges", r.loyerAnnuel, r.loyerAnnuel],
-    ["Charges récupérées", r.chargesLocatairesAnnuel, r.chargesLocatairesAnnuel],
-    ["Recettes annuelles", r.recettesAnnuelles, r.recettesAnnuelles],
-    ["Emprunt hors assurance", r.creditAnnuel, r.creditAnnuel],
-    ["Dont intérêts", r.interetsAnnee1, r.interetsAnnee1],
-    ["Assurance emprunteur", r.assuranceEmprunteurAnnuel, r.assuranceEmprunteurAnnuel],
-    ["Charges hors emprunt", r.chargesAnnuelles, r.chargesAnnuelles],
-    ["Charges déductibles, intérêts et assurance compris", r.chargesDeductibles, null],
-    ["Amortissements calculés", r.amortTotal, null],
-    ["Abattement de " + abattement + " %", null, r.recettesAnnuelles - r.baseBIC],
-    ["Base imposable", r.baseImposableReel, r.baseBIC],
-    ["Impôt estimé", r.impotReel, r.impotBIC],
-    ["Cash-flow mensuel", r.cashflowReelMensuel, r.cashflowBICMensuel],
-    ["Cash-flow annuel", r.cashflowReelMensuel * 12, r.cashflowBICMensuel * 12],
+  const commun = [
+    ["Loyers hors charges", r.loyerAnnuel],
+    ["Charges récupérées", r.chargesLocatairesAnnuel],
+    ["Recettes annuelles", r.recettesAnnuelles],
+    ["Emprunt hors assurance", r.creditAnnuel],
+    ["Dont intérêts", r.interetsAnnee1],
+    ["Assurance emprunteur", r.assuranceEmprunteurAnnuel],
+    ["Charges hors emprunt", r.chargesAnnuelles],
   ] as const;
   return (
-    <table className="mt-3 w-full text-xs sm:text-sm text-right tabular-nums">
-      <thead className="bg-[#F5F0E8]"><tr><th className="text-left py-2 pl-1">Première année</th><th className="w-1/4">Réel</th><th className="w-1/4">Micro-BIC</th></tr></thead>
-      <tbody>{lignes.map(([nom, reel, micro]) => (
-        <tr key={nom} className="border-t border-[#4E1F12]/10 last:bg-[#F5F0E8]">
-          <th scope="row" className="text-left font-normal py-2 pr-1">{nom}</th>
-          {[reel, micro].map((n, i) => <td key={i} className="pl-1 font-medium">{n == null ? "—" : euro(n)}</td>)}
-        </tr>
-      ))}</tbody>
-    </table>
+    <div className="mt-4 grid md:grid-cols-2 gap-3">
+      {(["reel", "micro"] as const).map(regime => {
+        const reel = regime === "reel";
+        const { impot, cashflow } = indicateurs(r, regime);
+        const lignes: ReadonlyArray<readonly [string, number]> = [
+          ...commun,
+          ...(reel ? [
+            ["Charges déductibles", r.chargesDeductibles],
+            ["Amortissement déduit", r.amortTotal - r.amortAReporter],
+            ["Amortissement reporté", r.amortAReporter],
+          ] as const : [
+            ["Abattement de " + abattement + " %", r.recettesAnnuelles - r.baseBIC],
+          ] as const),
+        ];
+        return (
+          <div key={regime} className="rounded-2xl overflow-hidden border border-[#4E1F12]/15 bg-white flex flex-col">
+            <table className="w-full text-sm tabular-nums h-full">
+              <caption className="text-left text-base font-semibold px-4 py-3 bg-[#F5F0E8]">{noms[regime]}</caption>
+              <tbody>
+                {lignes.map(([nom, montant]) => (
+                  <tr key={nom} className="border-b border-[#4E1F12]/10">
+                    <th scope="row" className="text-left font-normal pl-3 sm:pl-4 py-2">{nom}</th>
+                    <td className="text-right font-medium px-3 sm:px-4 whitespace-nowrap">{euro(montant)}</td>
+                  </tr>
+                ))}
+                {!reel && <tr className="hidden md:table-row"><td colSpan={2} className="h-[74px] p-3 text-xs text-[#705C50]">
+                  L’abattement remplace la déduction des charges et des amortissements.
+                </td></tr>}
+              </tbody>
+              <tfoot className="bg-[#FBF7F1]">
+                {([["Base imposable", reel ? r.baseImposableReel : r.baseBIC], ["Impôt annuel", impot],
+                  ["Cash-flow mensuel", cashflow], ["Cash-flow annuel", cashflow * 12]] as const).map(([nom, montant]) => (
+                  <tr key={nom} className="border-t border-[#4E1F12]/10">
+                    <th scope="row" className="text-left font-semibold pl-3 sm:pl-4 py-2">{nom}</th>
+                    <td className="text-right font-bold px-3 sm:px-4 whitespace-nowrap">{euro(montant)}</td>
+                  </tr>
+                ))}
+              </tfoot>
+            </table>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -180,7 +212,7 @@ interface Props {
   r: Resultats;
   saison?: { taux: Occupation; resultats: Record<keyof Occupation, Resultats | null> };
   reglages: Reglages;
-  choix: Regime | null;
+  choix: Regime;
   choisir: (regime: Regime) => void;
   retour: () => void;
   children: ReactNode;
@@ -188,21 +220,20 @@ interface Props {
 
 export default function AnalyseRentabilite({ r, saison, reglages, choix, choisir, retour, children }: Props) {
   const { meilleur, economie } = comparerRegimes(r);
-  const affiche = choix ?? meilleur ?? "reel";
   const abattement = saison ? 30 : 50;
   return (
     <>
       <div className="flex flex-wrap-reverse items-center gap-3 justify-between text-[#4E1F12]">
         <div>
           <h1 className="text-2xl md:text-3xl tracking-tight font-bold">Analyse de rentabilité</h1>
-          <p className="mt-1 text-sm text-[#705C50]">Année 1 · {noms[affiche]}{saison && " · Occupation moyenne de " + saison.taux.moyen + " %"}</p>
+          <p className="mt-1 text-sm text-[#705C50]">Année 1 · {noms[choix]}{saison && " · Occupation moyenne de " + saison.taux.moyen + " %"}</p>
         </div>
         <button type="button" className="rounded-xl border border-[#A94319] bg-[#FFF6EF] px-4 py-2 text-sm font-semibold text-[#923B18] hover:bg-[#FAE6D8]" onClick={retour}>
           ← Modifier les montants
         </button>
       </div>
       <ReglagesAnalyse {...reglages} saisonnier={!!saison} credit={r.montantCredit > 0} />
-      <SyntheseMensuelle r={r} regime={affiche} />
+      <SyntheseMensuelle r={r} regime={choix} />
       <section aria-labelledby="titre-regimes" className="rounded-3xl border border-[#4E1F12]/10 bg-[#FFFCF7] p-4 sm:p-6 text-[#4E1F12]">
         <h2 id="titre-regimes" className="font-semibold tracking-tight text-xl sm:text-2xl">Quel régime fiscal choisir ?</h2>
         <div className="grid md:grid-cols-2 gap-3 my-4">
@@ -216,7 +247,7 @@ export default function AnalyseRentabilite({ r, saison, reglages, choix, choisir
                   (actif ? "bg-[#FFF5ED] border-[#C25424]" : "bg-white border-[#4E1F12]/10")}>
                 <span className="flex w-full flex-wrap items-center justify-between gap-1.5">
                   <strong className="text-base sm:text-lg">{noms[regime]}</strong>
-                  {meilleur === regime && <span className="text-xs py-1 px-2.5 rounded-full bg-[#E1ECE3] text-[#175639] font-semibold">Recommandé</span>}
+                  {meilleur === regime && <span className="text-xs py-1 px-2.5 rounded-full bg-[#E1ECE3] text-[#175639] font-semibold">Meilleur cash-flow</span>}
                 </span>
                 <span className="block flex-1 text-sm mt-1 text-[#705C50]">{regime === "reel" ? "Déduction des charges réelles et des amortissements." : "Abattement de " + abattement + " % sur vos recettes."}</span>
                 <span className="grid w-full grid-cols-2 gap-3 py-3 my-4 tabular-nums border-y border-[#4E1F12]/10">
@@ -231,14 +262,14 @@ export default function AnalyseRentabilite({ r, saison, reglages, choix, choisir
                   ))}
                 </span>
                 <span className={"block w-full text-sm font-semibold text-center rounded-xl py-2.5 " + (actif ? "bg-[#AC451A] text-white" : "bg-[#F5F0E8] text-[#923B18]")}>
-                  {actif ? "✓ Régime choisi" : regime === "reel" ? "Choisir le réel" : "Choisir le Micro-BIC"}
+                  {actif ? "✓ Régime sélectionné" : regime === "reel" ? "Choisir le réel" : "Choisir le Micro-BIC"}
                 </span>
               </button>
             );
           })}
         </div>
         <p role="status" className="rounded-2xl border border-[#1A6246]/30 bg-[#E7F1E9] text-[#175639] text-center text-base sm:text-lg py-4 px-4">
-          {meilleur ? <>Avec le <strong>{meilleur === "reel" ? "régime réel" : "Micro-BIC"}</strong>, vous économiseriez <strong>{euro(economie)} d’impôt</strong> la première année.</>
+          {economie > 0 && meilleur ? <>Avec le <strong>{meilleur === "reel" ? "régime réel" : "Micro-BIC"}</strong>, vous économiseriez <strong>{euro(economie)} d’impôt</strong> la première année.</>
             : "Les deux régimes donnent le même impôt estimé la première année."}
         </p>
         <details className="mt-3 border-t border-[#4E1F12]/10">
