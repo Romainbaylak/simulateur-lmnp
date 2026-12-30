@@ -493,7 +493,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   }, [estimations]);
 
   /** Le client a validé sa situation : on complète le formulaire et on simule. */
-  const validerProfil = (p: ProfilInvestisseur, simuler: boolean, saisonnier: boolean) => {
+  const validerProfil = (p: ProfilInvestisseur, saisonnier: boolean) => {
     setIsSaisonnier(saisonnier);
     setShowProfil(false);
     profilModifie.current = true;
@@ -508,7 +508,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     };
     setForm(complet);
     setVueSaisie("formulaire");
-    if (!simuler) { modifierProjet(); return; }
     handleSimuler(complet);
   };
 
@@ -919,10 +918,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 </button>
               </div>
 
-              <button type="button" onClick={basculerManuel} disabled={annonceEnCours}
-                className="mt-5 text-sm font-medium underline underline-offset-4 decoration-[#4E1F12]/35 text-[#673520] hover:decoration-current">
-                {annoncePartielle ? "Compléter les données récupérées" : "Rentrer les informations manuellement"}
-              </button>
+              {annoncePartielle && (
+                <button type="button" onClick={basculerManuel} disabled={annonceEnCours}
+                  className="mt-5 text-sm font-medium underline underline-offset-4 decoration-[#4E1F12]/35 text-[#673520] hover:decoration-current">
+                  Compléter les données récupérées
+                </button>
+              )}
               <div aria-live="polite">
                 {annonceEnCours && <p className="text-sm mt-4">Lecture de l’annonce en cours… Cela peut prendre quelques secondes.</p>}
                 {annonceErreur && <p role="alert" className="mt-4 text-sm text-[#8A2E20]">{annonceErreur}</p>}
@@ -2317,13 +2318,9 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
             setMontrerColler(false);
           }}
           resume={!annonceEnCours && !lots.length && annonceLue ? {
-            titre: annonceLue.titre,
             prix: annonceLue.prix,
             surface: annonceLue.surface,
             ville: annonceLue.villeLabel,
-            source: annonceLue.source,
-            sourceWeb: annonceLue.sourceWeb,
-            luLe: annonceLue.luLe,
           } : undefined}
           onValider={validerProfil}
           onFermer={() => {

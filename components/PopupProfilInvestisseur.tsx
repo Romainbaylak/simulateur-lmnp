@@ -14,17 +14,17 @@ type TMI = 0 | 11 | 30 | 41 | 45;
 
 interface Props {
   /** Résumé du bien repris de l'annonce, affiché en tête du popup. */
-  resume?: { titre?: string; prix?: number; surface?: number; ville?: string; source?: string; sourceWeb?: string; luLe?: number };
+  resume?: { prix?: number; surface?: number; ville?: string };
   lots: AnnonceExtraite[];
   onChoisirLot: (index: number) => void;
   visible: boolean;
-  onValider: (p: ProfilInvestisseur, simuler: boolean, saisonnier: boolean) => void;
+  onValider: (p: ProfilInvestisseur, saisonnier: boolean) => void;
   onFermer: () => void;
 }
 
 const CHAMP = "w-full px-3 py-2.5 text-sm rounded-md text-[#1A1612] placeholder-[rgba(26,22,18,0.35)] focus:outline-none focus:ring-1 focus:ring-[#C95B2A]";
 const CHAMP_STYLE = { background: "#F5F0E8", border: "0.5px solid rgba(26,22,18,0.12)" };
-const ETIQ = "block text-[13px] font-medium text-[#593827] mb-1";
+const ETIQ = "block text-sm font-bold text-[#4E1F12] mb-1";
 
 const fEuro = (v: number) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
 
@@ -59,7 +59,7 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
     modifie.current = true;
     setEtat("envoi");
     const ok = await sauvegarderProfil({ ...p, email: isSignedIn ? undefined : email.trim() || undefined }, user?.id);
-    if (ok) onValider(p, true, courte);
+    if (ok) onValider(p, courte);
     else setEtat("erreur");
   };
 
@@ -69,7 +69,7 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
     resume.prix && fEuro(resume.prix),
   ].filter(Boolean).join(" · ");
 
-  const luLe = resume?.luLe ?? lots[0]?.luLe;
+  const luLe = lots[0]?.luLe;
   const dateLecture = luLe && new Date(luLe).toLocaleString("fr-FR", {
     timeZone: "Europe/Paris", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
   });
@@ -81,38 +81,26 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
     };
     return (
       <FenetreSimulation key="sauvegarde" titreId="titre-sauvegarde" onFermer={retour}>
-        <div className="p-6 sm:p-8 text-[#4E1F12]">
-          <button type="button" className="text-sm font-medium text-[#93411F] mb-4 hover:underline" disabled={enCours} onClick={retour}>
-            ← Votre situation
+        <div className="px-5 pb-5 pt-12 sm:px-7 sm:pb-7">
+          <span className="sr-only" id="titre-sauvegarde">Sauvegarde de votre situation</span>
+          <button type="button" disabled={enCours} onClick={() => onValider(p, saisonnier)}
+            className="w-full py-3.5 rounded-xl font-semibold text-white bg-[#C25424] hover:bg-[#A94319] disabled:opacity-60">
+            Continuer sans sauvegarder
           </button>
-          <h2 id="titre-sauvegarde" className="text-2xl font-semibold tracking-tight">Sauvegarder votre profil ?</h2>
-          <p className="mt-2 text-sm leading-relaxed text-[#68584D]">
-            Retrouvez votre financement et votre tranche d’imposition préremplis lors de vos prochaines simulations.
-          </p>
-          <form onSubmit={e => { e.preventDefault(); if (!enCours) void enregistrer(saisonnier); }}>
-            <div className="mt-5 rounded-2xl bg-[#E1ECE3] border border-[#206646]/20 px-4 py-4 text-[#194932]">
-              {isSignedIn ? (
-                <p className="text-sm">Ces informations seront disponibles dans votre profil investisseur.</p>
-              ) : (
-                <>
-                  <label htmlFor="profil-email" className="block text-sm font-medium mb-2">Votre e-mail (facultatif)</label>
-                  <input id="profil-email" type="email" autoComplete="email" disabled={enCours} value={email}
-                    onChange={e => { setEmail(e.target.value); setEtat("repos"); }}
-                    className={CHAMP + " border border-[#206646]/20 bg-white"} />
-                  <p className="text-xs mt-2">Sans compte, la sauvegarde reste dans ce navigateur.</p>
-                </>
-              )}
-              {etat === "erreur" && <p className="text-sm mt-2 text-[#8A2E20]" role="alert">
-                La sauvegarde a échoué. Réessayez ou continuez sans sauvegarder.
-              </p>}
-              <button type="submit" disabled={enCours}
-                className="mt-4 w-full py-3 rounded-xl font-semibold text-white bg-[#1A6246] hover:bg-[#154B36] disabled:opacity-60">
-                {enCours ? "Sauvegarde en cours…" : "Sauvegarder et continuer"}
-              </button>
-            </div>
-            <button type="button" disabled={enCours} onClick={() => onValider(p, true, saisonnier)}
-              className="mt-4 w-full py-3.5 rounded-xl font-semibold border-2 border-[#A94319] bg-[#FFFCF7] text-[#913B18] hover:bg-[#FAE6D8] disabled:opacity-60">
-              Continuer sans sauvegarder
+          <form className="mt-5 grid gap-3 rounded-2xl bg-[#E1ECE3] border border-[#206646]/20 p-4 text-[#194932]"
+            onSubmit={e => { e.preventDefault(); if (!enCours) void enregistrer(saisonnier); }}>
+            {!isSignedIn && (
+              <input id="profil-email" type="email" autoComplete="email" disabled={enCours} value={email}
+                aria-label="Adresse e-mail" placeholder="email"
+                onChange={e => { setEmail(e.target.value); setEtat("repos"); }}
+                className="min-w-0 w-full px-4 py-3 rounded-xl text-base text-[#1A1612] placeholder:text-[#A3A3A3] bg-white border border-[#206646]/20 focus:outline-none focus:ring-2 focus:ring-[#1A6246]" />
+            )}
+            {etat === "erreur" && <p className="text-sm text-[#8A2E20]" role="alert">
+              La sauvegarde a échoué. Réessayez ou continuez sans sauvegarder.
+            </p>}
+            <button type="submit" disabled={enCours}
+              className="w-full py-3 rounded-xl font-semibold text-white bg-[#1A6246] hover:bg-[#154B36] disabled:opacity-60">
+              {enCours ? "Sauvegarde en cours…" : "Sauvegarder vos infos"}
             </button>
           </form>
         </div>
@@ -150,7 +138,7 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
           <h2 id="titre-profil" className="text-2xl font-semibold tracking-tight text-[#4E1F12]">Votre situation</h2>
           {lots.length ? (
             <div className="my-4 rounded-xl bg-[#FAE6D8] p-3 text-sm text-[#4E1F12]">
-              <label htmlFor="lot-programme" className="block font-semibold mb-2">Quel logement avez-vous choisi ?</label>
+              <label htmlFor="lot-programme" className="block font-bold mb-2">Quel logement avez-vous choisi ?</label>
               <select id="lot-programme" className={CHAMP + " bg-white"} defaultValue=""
                 onChange={e => onChoisirLot(Number(e.target.value))}>
                 <option value="" disabled>Choisir parmi les lots retrouvés</option>
@@ -161,13 +149,7 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
               <p className="text-xs mt-2">{dateLecture && <>Grille consultée le {dateLecture}. </>}Les surfaces peuvent être arrondies. Vérifiez le prix et la surface du lot.</p>
               <button type="button" onClick={onFermer} className="underline mt-2">Mon logement manque, coller son descriptif</button>
             </div>
-          ) : <div role="status" className="text-sm text-[#68584D] mt-1 mb-5">
-            {resume ? bien : "Lecture de l’annonce…"}
-            {dateLecture && <p className="text-xs mt-1">Fiche consultée le {dateLecture}. Vérifiez que le prix est toujours à jour.</p>}
-            {resume?.sourceWeb && <a className="block w-fit mt-1 text-xs underline underline-offset-2" href={resume.sourceWeb} target="_blank" rel="noopener noreferrer">
-              Vérifier l’annonce {resume.source} retrouvée par OpenAI
-            </a>}
-          </div>}
+          ) : null}
 
           <form onSubmit={e => {
             e.preventDefault();
@@ -175,8 +157,8 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
             modifie.current = true;
             setProposerSauvegarde(true);
           }}>
-          <fieldset disabled={enCours} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+          <fieldset disabled={enCours} className="mt-5 space-y-3">
+            <div className="grid grid-cols-2 items-end gap-3">
               <div>
                 <label htmlFor="profil-apport" className={ETIQ}>Apport (€)</label>
                 <input type="number" id="profil-apport" min="0" value={p.apport}
@@ -192,7 +174,7 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 items-end gap-3">
               <div>
                 <label htmlFor="profil-taux" className={ETIQ}>Taux du prêt (%)</label>
                 <input type="number" step="0.01" id="profil-taux" min="0" value={p.taux}
@@ -231,9 +213,6 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
             {lots.length ? "Choisissez votre logement" : resume ? "Continuer →" : "Lecture en cours…"}
           </button>
           </form>
-          <button type="button" onClick={() => onValider(p, false, saisonnier)} disabled={enCours || !resume} className="mt-3 w-full text-sm font-medium underline underline-offset-2 text-[#4E1F12]">
-            Vérifier le formulaire prérempli
-          </button>
         </div>
       )}
     </FenetreSimulation>

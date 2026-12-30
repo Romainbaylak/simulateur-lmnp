@@ -29,6 +29,16 @@ test("Les montants laissés vides n’ajoutent aucun coût, la prime suit les re
   assert.equal(resultat({ assurancePNO: "4" }, 100).autresCharges, 600 + 876);
 });
 
+test("Seuls les postes en pourcentage font varier les charges avec le loyer hors charges", () => {
+  const variation = (assurancePNO: string, gestionLocativePct: string) => {
+    const charges = (loyer: string) => resultat({ loyer, assurancePNO, gestionLocativePct }).chargesAnnuelles;
+    return (charges("1100") - charges("1000")) / 12;
+  };
+  assert.equal(variation("3", ""), 3);
+  assert.equal(variation("3", "7"), 10);
+  assert.equal(variation("", ""), 0);
+});
+
 test("Les flux des indicateurs se réconcilient avec le cash-flow des deux régimes", () => {
   const r = resultat({ chargesLoyer: "50" });
   assert.equal(r.recettesAnnuelles, r.loyerAnnuel + 600);

@@ -69,15 +69,43 @@ const TF_PAR_M2: Record<string, number> = {
 };
 const TF_M2_DEFAUT = 20;
 
-/** Taxe foncière annuelle estimée, en euros. */
+// Repère de simulation, pas une reconstitution de la valeur locative cadastrale.
+// BOFiP, BOI-IF-TFB-20-10-20-50, § 490-510 : eau, électricité, douche,
+// lavabo, WC et raccordement à l’égout représentent 19 m² d’équivalences.
+// https://bofip.impots.gouv.fr/bofip/2373-PGP.html/identifiant=BOI-IF-TFB-20-10-20-50-20121210
+// On suppose ces équipements présents. La grille au m² les inclut déjà pour
+// un logement de référence de 60 m². On ajuste uniquement en dessous de ce
+// seuil, sans ajouter deux fois ces équipements ni minorer les grandes surfaces.
+const EQUIPEMENTS = 4 + 2 + 4 + 3 + 3 + 3;
+const SURFACE_REFERENCE = 60;
+
+function calculTaxeFonciere(prix: number, surface: number, villeKey?: string) {
+  if (!(surface > 0)) return {
+    montant: prix > 0 ? Math.round(prix * 0.007 / 10) * 10 : 0,
+    methode: "Surface inconnue. Estimation à 0,7 % du prix d’achat par an.",
+  };
+
+  const commune = villeKey?.replace(/-\d+$/, "") ?? "";
+  const local = TF_PAR_M2[commune];
+  const tarif = local ?? TF_M2_DEFAUT;
+  const petiteSurface = surface < SURFACE_REFERENCE;
+  const surfaceAjustee = petiteSurface
+    ? SURFACE_REFERENCE * (surface + EQUIPEMENTS) / (SURFACE_REFERENCE + EQUIPEMENTS)
+    : surface;
+  const repere = local ? "Repère local" : "Repère par défaut";
+  const montant = Math.round(surfaceAjustee * tarif / 10) * 10;
+  const effectif = (montant / surface).toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+  const ajustement = petiteSurface
+    ? ` Sous ${SURFACE_REFERENCE} m², l’ajustement pour les équipements porte l’estimation à environ ${effectif} €/m².`
+    : "";
+  return {
+    montant,
+    methode: `${repere} de ${tarif} €/m² par an, pour ${surface.toLocaleString("fr-FR")} m².${ajustement} À confirmer sur l’avis de taxe foncière.`,
+  };
+}
+
 export function estimerTaxeFonciere(prix: number, surface: number, villeKey?: string): number {
-  // Paris et ses arrondissements, Lyon et Marseille partagent le taux de la commune
-  const base = villeKey ? villeKey.replace(/-\d+$/, "") : "";
-  const parM2 = TF_PAR_M2[villeKey ?? ""] ?? TF_PAR_M2[base] ?? TF_M2_DEFAUT;
-  if (surface > 0) return Math.round(surface * parM2 / 10) * 10;
-  // Sans surface : repli sur un pourcentage du prix (~0,7 %, usuel en France)
-  if (prix > 0) return Math.round(prix * 0.007 / 10) * 10;
-  return 0;
+  return calculTaxeFonciere(prix, surface, villeKey).montant;
 }
 
 /** Charges de copropriété annuelles estimées, part propriétaire comprise. */
@@ -143,12 +171,8 @@ export function completerAnnonce(a: AnnonceExtraite): {
   if (a.taxeFonciere != null && a.taxeFonciere > 0) {
     champs.taxeFonciere = String(Math.round(a.taxeFonciere));
   } else {
-    const tf = estimerTaxeFonciere(prix, surface, a.villeKey);
-    const tarif = TF_PAR_M2[a.villeKey?.replace(/-\d+$/, "") ?? ""];
-    if (tf > 0) pousser("taxeFonciere", "Taxe foncière", tf, `${fEuro(tf)}/an`,
-      surface <= 0 ? "Surface inconnue. Estimation à 0,7 % du prix d’achat par an."
-        : tarif && a.villeLabel ? `Environ ${tarif} €/m² par an à ${a.villeLabel}, pour ${surface} m².`
-        : `Estimation par défaut de ${TF_M2_DEFAUT} €/m² par an, pour ${surface} m².`);
+    const { montant, methode } = calculTaxeFonciere(prix, surface, a.villeKey);
+    if (montant > 0) pousser("taxeFonciere", "Taxe foncière", montant, `${fEuro(montant)}/an`, methode);
   }
 
   // ── Loyer : seulement si l'annonce est une vente (pas de loyer affiché) ──

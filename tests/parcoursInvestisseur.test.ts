@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { completerAnnonce, fourchetteLoyer } from "../lib/estimations";
+import { completerAnnonce, estimerTaxeFonciere, fourchetteLoyer } from "../lib/estimations";
 import { chargerProfilCompte, effacerProfilCompte, PROFIL_DEFAUT, sauvegarderProfil } from "../lib/profilInvestisseur";
 
 const bien = { source: "Texte collé", url: "", prix: 200000, surface: 50, villeKey: "paris-12", villeLabel: "Paris 12e" };
@@ -9,11 +9,27 @@ test("Le détail des estimations distingue les montants repris de l’annonce", 
   const { champs, estimations } = completerAnnonce({ ...bien, chargesCoproMensuelles: 90, loyerMensuel: 890 });
   assert.equal(champs.chargesCopro, "1080");
   assert.equal(champs.loyer, "890");
-  assert.equal(champs.taxeFonciere, "550");
+  assert.equal(champs.taxeFonciere, "580");
   assert.deepEqual(estimations.map(e => e.champ).sort(), [
     "assurancePNO", "comptabilite", "notaire", "taxeFonciere",
   ]);
   for (const e of estimations) assert.equal(e.valeur, champs[e.champ]);
+});
+
+test("Taxe foncière des petits logements : ajustement continu et priorité à l’annonce", () => {
+  const studio = { ...bien, prix: 195000, surface: 24, villeKey: "paris-18", villeLabel: "Paris 18e" };
+  const estimation = completerAnnonce(studio);
+  assert.equal(estimation.champs.taxeFonciere, "360");
+  assert.match(estimation.estimations.find(e => e.champ === "taxeFonciere")!.methode, /équipements/);
+  const annonce = completerAnnonce({ ...studio, taxeFonciere: 247 });
+  assert.equal(annonce.champs.taxeFonciere, "247");
+  assert.ok(!annonce.estimations.some(e => e.champ === "taxeFonciere"));
+  assert.equal(estimerTaxeFonciere(195000, 59.9, "paris-18"), 660);
+  assert.equal(estimerTaxeFonciere(195000, 60, "paris"), 660);
+  assert.equal(estimerTaxeFonciere(195000, 80, "paris-13"), 880);
+  assert.equal(estimerTaxeFonciere(195000, 24, "lyon-3"), 560);
+  assert.equal(estimerTaxeFonciere(195000, 24), 650);
+  assert.equal(estimerTaxeFonciere(0, 0), 0);
 });
 
 test("Sans surface, le détail indique la part du prix retenue et laisse le loyer à compléter", () => {
