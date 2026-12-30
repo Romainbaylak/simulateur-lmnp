@@ -10,41 +10,6 @@ const euro = (n: number) => euros.format(Math.round(n) || 0);
 const pct = (n: number) => n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " %";
 const noms = { reel: "Régime réel simplifié", micro: "Micro-BIC" };
 
-export function Indicateurs({ r, regime }: { r: Resultats; regime: Regime }) {
-  const { rendement, cashflow, impot, emprunt, charges } = indicateurs(r, regime);
-  const principaux = [
-    { titre: "Rendement net", valeur: pct(rendement), note: "Après impôt · " + pct(r.rendementBrut) + " brut" },
-    { titre: "Revenus annuels", valeur: euro(r.loyerAnnuel), note: "Loyers hors charges" },
-    { titre: "Revenu mensuel", valeur: euro(r.loyerAnnuel / 12), note: "Moyenne hors charges" },
-    { titre: "Cash-flow mensuel", valeur: euro(cashflow), note: euro(cashflow * 12) + " par an" },
-  ];
-  return (
-    <div className="space-y-3 text-[#4E1F12] tabular-nums" aria-live="polite">
-      <dl className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
-        {principaux.map(({ titre, valeur, note }, i) => (
-          <div key={titre} className={"rounded-2xl p-3 sm:p-4 lg:p-5 border border-[#4E1F12]/10 " +
-            (i === 0 ? "bg-[#4E1F12] text-[#FFFCF7]" : i === 3 ? (cashflow >= 0 ? "bg-[#E1ECE3] text-[#175639]" : "bg-[#F9E6DA] text-[#863114]") : "bg-[#FFFCF7]")}>
-            <dt className="font-medium text-sm sm:text-base md:text-sm lg:text-base">{titre}</dt>
-            <dd className="text-[clamp(1.35rem,3vw,2.25rem)] leading-tight mt-2 font-bold tracking-tight [overflow-wrap:anywhere]">{valeur}</dd>
-            <dd className="text-xs lg:text-sm mt-1 opacity-85">{note}</dd>
-          </div>
-        ))}
-      </dl>
-      <dl className="grid sm:grid-cols-3 rounded-2xl border border-[#4E1F12]/10 bg-[#FFFCF7] divide-y sm:divide-y-0 sm:divide-x divide-[#4E1F12]/10">
-        {([["Emprunt", emprunt], ["Charges", charges], ["Impôt estimé", impot]] as const).map(([titre, montant]) => (
-          <div key={titre} className="flex items-baseline justify-between gap-1 flex-wrap px-3 py-3 sm:block sm:px-5 sm:py-4">
-            <dt className="text-sm font-medium">{titre}</dt>
-            <dd className="text-xs sm:text-sm text-[#705C50] sm:mt-1 flex items-baseline gap-x-1 flex-wrap">
-              <strong className="text-base sm:text-xl text-[#4E1F12]">{euro(montant)}</strong>/an
-              <span className="ml-1">· {euro(montant / 12)}/mois</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  );
-}
-
 type Reglages = {
   montant: string;
   duree: number;

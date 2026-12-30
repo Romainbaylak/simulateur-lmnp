@@ -1,0 +1,33 @@
+/* Le rail relie les centres des deux positions extrêmes de la poignée. */
+.annees {
+  --poignee: 24px;
+  --rail: linear-gradient(to right, #c95b2a var(--position), #e5dacf var(--position));
+  --bouton: linear-gradient(90deg, transparent 34%, #b54b1d 34% 44%, transparent 44% 56%, #b54b1d 56% 66%, transparent 66%) center / 100% 9px no-repeat #fffcf7;
+  appearance: none;
+  cursor: pointer;
+  height: 36px;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--rail) center / calc(100% - var(--poignee)) 6px no-repeat;
+}
+.annees::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--poignee);
+  height: var(--poignee);
+  border-radius: 50%;
+  border: 2px solid #c95b2a;
+  box-shadow: 0 2px 4px #4e1f1220;
+  background: var(--bouton);
+}
+.annees::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--poignee);
+  height: var(--poignee);
+  border-radius: 50%;
+  border: 2px solid #c95b2a;
+  box-shadow: 0 2px 4px #4e1f1220;
+  background: var(--bouton);
+}
+@media (forced-colors: active) {
+  .annees { appearance: auto; }
+}
