@@ -196,11 +196,14 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       if (params.get("open") === "1") {
         setVueSaisie("formulaire");
         setShowResults(true);
-        if (d.isSaisonnier ? Number(d.prixNuitee) > 0 : Number(d.form?.loyer) > 0) setEtape("analyse");
+        if (d.isSaisonnier ? Number(d.prixNuitee) > 0 : Number(d.form?.loyer) > 0) {
+          setEtape(params.get("etape") === "bilan" ? "bilan" : "analyse");
+        }
         onShowResults?.(true);
         setSliderMax(Math.max(200, 2 * Number(d.form?.loyer || 1000)));
         const cleanUrl = new URL(window.location.href);
         cleanUrl.searchParams.delete("open");
+        cleanUrl.searchParams.delete("etape");
         window.history.replaceState({}, "", cleanUrl.toString());
       }
     } catch { /* ignore */ }
@@ -535,6 +538,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const sessionId = `pro_${Date.now()}`;
     sessionStorage.setItem("lmnp_simulation_data", JSON.stringify({
       form: formCalcul,
+      bienInfo: { pieces: annonceLue?.pieces ? String(annonceLue.pieces) : "" },
       amortPct,
       amortMode: amortMode ?? "ensemble",
       amortDureeEnsemble,

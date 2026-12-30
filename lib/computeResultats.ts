@@ -76,7 +76,7 @@ export interface SimulationData {
   tauxOccMoyen?: string;
   tauxOccHaut?: string;
   resultatsTriple?: { bas: Resultats | null; moyen: Resultats | null; haut: Resultats | null } | null;
-  bienInfo?: { type?: "ap" | "ma"; ville?: string; surface?: string; description?: string };
+  bienInfo?: { type?: "ap" | "ma" | "im"; ville?: string; surface?: string; pieces?: string; description?: string };
   selectedRegime?: "micro" | "reel" | null;
 }
 

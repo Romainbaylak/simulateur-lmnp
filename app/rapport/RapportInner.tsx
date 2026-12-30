@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import Logo from "@/components/Logo";
-import MobileHeader from "@/components/MobileHeader";
-import HeaderAuth from "@/components/HeaderAuth";
+import CadreSimulation from "@/components/CadreSimulation";
+import ChoixRapports, { type RapportDetaille } from "./ChoixRapports";
 import {
   computeResultats,
   computeProjection,
@@ -20,21 +19,22 @@ import { usePlan } from "@/components/PlanBadge";
 import PopupPaiementUnite from "@/components/PopupPaiementUnite";
 import PopupPDFStarter from "@/components/PopupPDFStarter";
 
+// Les libellés de la fiche sont insérés dans des documents HTML imprimables.
+function texteHtml(valeur: string) {
+  return valeur.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 export default function RapportInner() {
   const params = useSearchParams();
   const router = useRouter();
 
-  const [status, setStatus] = useState<"loading" | "ready" | "done" | "expired" | "used">("loading");
+  const [status, setStatus] = useState<"loading" | "done" | "expired" | "used">("loading");
   const [form, setForm] = useState<SimulationForm | null>(null);
   const [resultats, setResultats] = useState<Resultats | null>(null);
-  const [initialBienInfo, setInitialBienInfo] = useState<BienInfo>(defaultBienInfo);
-  const [bienType, setBienType] = useState<"ap" | "ma" | "im">("ap");
-  const [bienVille, setBienVille] = useState("");
-  const [bienSurface, setBienSurface] = useState("");
-  const [bienPieces, setBienPieces] = useState("");
-  const [bienDescription, setBienDescription] = useState("");
+  const [bien, setBien] = useState<BienInfo>(defaultBienInfo);
+  const sessionLue = useRef("");
 
   const amortPctRef = useRef(85);
   const amortModeRef = useRef<"ensemble" | "composant">("ensemble");
@@ -65,20 +65,23 @@ export default function RapportInner() {
   const [showPayPopup, setShowPayPopup] = useState(false);
   const [showPDFStarter, setShowPDFStarter] = useState(false);
   const [pdfWeekCount, setPdfWeekCount] = useState(0);
-  const [pendingPdf, setPendingPdf] = useState<"synthese-pdf" | "banque-pdf" | "resume-pdf" | null>(null);
+  const [pendingPdf, setPendingPdf] = useState<RapportDetaille | null>(null);
 
   const sessionId = params.get("session_id") ?? "";
 
   useEffect(() => {
     if (!sessionId) { router.replace("/"); return; }
+    // Une session est consommée une seule fois, même si React rejoue l’effet.
+    if (sessionLue.current === sessionId) return;
+    sessionLue.current = sessionId;
+    const usedKey = `lmnp_rapport_used_${sessionId}`;
+    if (sessionStorage.getItem(usedKey) === "1") { setStatus("used"); return; }
     const raw = sessionStorage.getItem("lmnp_simulation_data");
     if (!raw) { setStatus("expired"); return; }
     try {
       const data: SimulationData = JSON.parse(raw);
       const age = Date.now() - (data.savedAt ?? 0);
       if (age > SESSION_TTL_MS) { setStatus("expired"); return; }
-      const usedKey = `lmnp_rapport_used_${sessionId}`;
-      if (sessionStorage.getItem(usedKey) === "1") { setStatus("used"); return; }
 
       amortPctRef.current = data.amortPct;
       amortModeRef.current = data.amortMode;
@@ -106,19 +109,16 @@ export default function RapportInner() {
         res = computeResultats(data.form, loyer, data.amortPct, data.amortMode, data.amortDureeEnsemble, composantsRef.current,
           false, amortDureeMobilierRef.current, amortDureeTravauxRef.current, amortDureeNotaireRef.current);
       }
+      if (!res) { setStatus("expired"); return; }
       setForm(data.form);
       setResultats(res);
-      const bienInit: BienInfo = {
-        type: data.form.type === "ma" ? "ma" : "ap",
-        ville: data.form.villeLabel || "",
-        surface: data.form.surface || "",
-        pieces: "",
-        description: "",
-      };
-      setInitialBienInfo(bienInit);
-      setBienType(bienInit.type);
-      setBienVille(bienInit.ville);
-      setBienSurface(bienInit.surface);
+      setBien({
+        type: data.bienInfo?.type ?? data.form.type,
+        ville: data.bienInfo?.ville ?? data.form.villeLabel ?? "",
+        surface: data.bienInfo?.surface ?? data.form.surface ?? "",
+        pieces: data.bienInfo?.pieces ?? "",
+        description: data.bienInfo?.description ?? "",
+      });
       sessionStorage.setItem(usedKey, "1");
       sessionStorage.removeItem("lmnp_simulation_data");
       setStatus("done");
@@ -3501,36 +3501,28 @@ ${pageSaison}
   };
 
   // ── Render states ──────────────────────────────────────────────────────────
-  if (status === "loading" || status === "ready") {
+  if (status === "loading") {
+    return <p role="status" className="min-h-screen grid place-items-center text-[#705C50]">Préparation de vos rapports…</p>;
+  }
+  if (status === "expired" || status === "used" || !form || !resultats) {
     return (
-      <main className="min-h-screen flex items-center justify-center" style={{ backgroundColor: "#F5F0E8" }}>
-        <div className="text-sm" style={{ color: "rgba(26,22,18,0.4)" }}>Chargement…</div>
-      </main>
+      <CadreSimulation>
+        <div className="flex-1 grid place-items-center p-4">
+          <div className="max-w-md rounded-3xl bg-[#FFFCF7] border border-[#4E1F12]/10 text-[#4E1F12] p-6 sm:p-8 text-center">
+            <h1 className="text-2xl tracking-tight font-bold">{status === "used" ? "Lien déjà ouvert" : "Session expirée"}</h1>
+            <p className="mt-3 text-[#705C50]">Pour retrouver vos rapports, ouvrez le bilan de votre simulation et cliquez sur « Générer le compte rendu PDF ».</p>
+            <Link href="/?open=1&etape=bilan" className="inline-block mt-6 rounded-xl bg-[#B54B1D] text-white px-5 py-3 font-semibold hover:bg-[#A94319]">Retour au simulateur</Link>
+          </div>
+        </div>
+      </CadreSimulation>
     );
   }
 
-  if (status === "expired" || status === "used") {
-    return (
-      <main className="min-h-screen flex flex-col items-center justify-center px-4 text-center" style={{ backgroundColor: "#F5F0E8" }}>
-        <div className="text-4xl mb-6">⏱</div>
-        <h1 className="font-light text-2xl mb-3" style={{ color: "#4E1F12" }}>
-          {status === "used" ? "Rapport déjà généré" : "Session expirée"}
-        </h1>
-        <p className="text-sm mb-8" style={{ color: "rgba(26,22,18,0.5)" }}>
-          {status === "used"
-            ? "Votre rapport PDF a déjà été téléchargé pour cette session."
-            : "Les données de simulation ont expiré (2h). Relancez une simulation pour générer un nouveau rapport."}
-        </p>
-        <Link href="/#simulateur" className="inline-block text-sm font-medium px-6 py-3 transition-opacity hover:opacity-[0.88]"
-          style={{ backgroundColor: "#C95B2A", color: "#F5F0E8", borderRadius: 6 }}>
-          Retour au simulateur →
-        </Link>
-      </main>
-    );
-  }
-
-  // status === "done"
-  const getBienInfo = (): BienInfo => ({ type: bienType, ville: bienVille, surface: bienSurface, pieces: bienPieces, description: bienDescription });
+  const fiche = {
+    type: bien.type, ville: texteHtml(bien.ville.trim()), surface: texteHtml(bien.surface),
+    pieces: texteHtml(bien.pieces), description: texteHtml(bien.description.trim()),
+  };
+  const apercu = buildOnePagePdfHtml(form, resultats, fiche);
 
   const getWeekStart = (): string => {
     const d = new Date();
@@ -3554,7 +3546,7 @@ ${pageSaison}
 
   // Clic sur l'un des trois rapports détaillés : ouvert aux abonnés,
   // sinon le popup d'abonnement s'affiche à la place.
-  const demanderPdf = (choix: "synthese-pdf" | "banque-pdf" | "resume-pdf") => {
+  const demanderPdf = (choix: RapportDetaille) => {
     if (!estAbonne) { setPendingPdf(choix); setShowPayPopup(true); return; }
     if (currentPlan === "starter") {
       setPendingPdf(choix);
@@ -3565,15 +3557,15 @@ ${pageSaison}
     generatePdf(choix);
   };
 
-  const generatePdf = (choix: "synthese-pdf" | "banque-pdf" | "resume-pdf" | "onepage-pdf") => {
+  const generatePdf = (choix: RapportDetaille | "onepage-pdf") => {
     if (!form || !resultats) return;
     const html = choix === "banque-pdf"
-      ? buildBanquePdfHtml(form, resultats, getBienInfo())
+      ? buildBanquePdfHtml(form, resultats, fiche)
       : choix === "onepage-pdf"
-        ? buildOnePagePdfHtml(form, resultats, getBienInfo())
+        ? apercu
         : choix === "resume-pdf"
-          ? buildResumePdfHtml(form, resultats, getBienInfo())
-          : buildPdfHtml(form, resultats, getBienInfo());
+          ? buildResumePdfHtml(form, resultats, fiche)
+          : buildPdfHtml(form, resultats, fiche);
     const win = window.open("", "_blank");
     if (win) {
       win.document.write(html);
@@ -3587,250 +3579,20 @@ ${pageSaison}
     }
   };
 
-  // ── Les trois rapports détaillés et ce qu'ils contiennent ────────────────
-  const saison = isSaisonnierRef.current;
-  const reel = selectedRegimeRef.current !== "micro";
-  const RAPPORTS: {
-    cle: "resume-pdf" | "synthese-pdf" | "banque-pdf";
-    nom: string; bg: string; accent: string; points: string[];
-  }[] = [
-    {
-      cle: "resume-pdf", nom: "Synthèse", bg: "#1A4A35", accent: "#2ECC71",
-      points: [
-        "Vue d'ensemble : budget, financement et cash-flow en un coup d'œil",
-        "Le détail de vos charges et de l'impôt de la première année",
-        "Les deux régimes comparés sur toute la durée du crédit",
-        "Année 1 face à la fin d'emprunt, puis les scénarios de revente",
-        saison
-          ? "Une page dédiée aux trois estimations d'occupation saisonnière"
-          : "Le graphe d'évolution de la trésorerie dans le temps",
-      ],
-    },
-    {
-      cle: "synthese-pdf", nom: "Rapport Complet", bg: "#6B2D12", accent: "#C95B2A",
-      points: [
-        "Huit chapitres : financement, régime, impôt, cash-flow, imprévus, revente",
-        "La projection annuelle complète, année par année sur tout l'horizon",
-        reel
-          ? "Le plan d'amortissement détaillé, composant par composant"
-          : "Le calcul du micro-BIC et son effet sur la trésorerie, année par année",
-        "La revente à 5, 15 et 30 ans, avec le net vendeur après dette et impôt",
-        saison
-          ? "Les six estimations saisonnières : bas, moyen et haut dans les deux régimes"
-          : "La marge face aux imprévus : vacance locative et hausse de charges",
-      ],
-    },
-    {
-      cle: "banque-pdf", nom: "Rapport Banque", bg: "#1A2D45", accent: "#4A9FCA",
-      points: [
-        "Le plan de financement présenté en emplois et ressources",
-        "Les ratios attendus par un financeur : DSCR, debt yield, LTC, dette / prix",
-        "Le compte d'exploitation et le passage au cash réellement disponible",
-        "La structure de la dette : capital restant dû et coût du financement",
-        saison
-          ? "Toute l'analyse déclinée sur les estimations basse et moyenne"
-          : "La résistance aux imprévus, chiffrée scénario par scénario",
-      ],
-    },
-  ];
-
-  const FIELD = "w-full px-3 py-2.5 text-sm rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C95B2A]";
-  const FSTYLE = { background: "#EDE7DC", border: "1.5px solid transparent", color: "#1A1612" };
-  const LBL = "block text-[11px] font-semibold uppercase tracking-[0.14em] mb-1.5" as const;
-
   return (
-    <main className="min-h-screen flex flex-col" style={{ backgroundColor: "#F5F0E8" }}>
-      <header style={{ backgroundColor: "#4E1F12", borderBottom: "2px solid rgba(245,240,232,0.18)" }} className="sticky top-0 z-50">
-        <div className="hidden md:flex max-w-6xl mx-auto px-4 py-3 items-center justify-between">
-          <Link href="/?reset=1"><Logo variant="light" /></Link>
-          <nav className="flex items-center gap-6 text-base font-normal" style={{ color: "#F5F0E8" }}>
-            <Link href="/comment-ca-marche" className="hover:opacity-80 transition-opacity">Guide</Link>
-            <Link href="/blog" className="hover:opacity-80 transition-opacity">Articles</Link>
-            <Link href="/tarifs" className="hover:opacity-80 transition-opacity">Abonnements</Link>
-            <Link href="/contact" className="hover:opacity-80 transition-opacity">Contact</Link>
-          </nav>
-          <div className="flex items-center gap-2">
-            <HeaderAuth dark={true} />
-            <a href="/?reset=1#simulateur" className="text-sm font-medium px-4 py-2 transition-opacity hover:opacity-[0.88]"
-              style={{ backgroundColor: "#C95B2A", color: "#F5F0E8", borderRadius: 6 }}>
-              Simuler maintenant
-            </a>
-          </div>
-        </div>
-        <MobileHeader simulerHref="/?reset=1#simulateur" />
-      </header>
-
-      {/* Single centred column layout */}
-      <div className="flex flex-col items-center px-6 pt-10" style={{ maxWidth: 620, margin: "0 auto", width: "100%" }}>
-
-        {/* TOP — form fields (no title) */}
-        <div className="w-full space-y-5 mb-12">
-          {/* Type */}
-          <div>
-            <label className={LBL} style={{ color: "#4E1F12" }}>Type de bien</label>
-            <div className="flex rounded-xl overflow-hidden" style={{ border: "2px solid #EDE7DC" }}>
-              {([["ap", "Appart."], ["ma", "Maison"], ["im", "Immeuble"]] as ["ap"|"ma"|"im", string][]).map(([id, label]) => (
-                <button key={id} onClick={() => setBienType(id)}
-                  className="flex-1 py-2.5 text-sm font-semibold transition-all"
-                  style={{
-                    background: bienType === id ? "#C95B2A" : "transparent",
-                    color: bienType === id ? "#F5F0E8" : "rgba(26,22,18,0.45)",
-                    borderRight: id !== "im" ? "2px solid #EDE7DC" : "none",
-                  }}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Ville + Surface + Pièces */}
-          <div className="flex gap-3">
-            <div className="flex-1">
-              <label className={LBL} style={{ color: "#4E1F12" }}>Ville</label>
-              <input type="text" value={bienVille}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setBienVille(e.target.value)}
-                placeholder="Lyon, Paris…" className={FIELD} style={FSTYLE} />
-            </div>
-            <div style={{ width: 90 }}>
-              <label className={LBL} style={{ color: "#4E1F12" }}>Pièces</label>
-              <div className="flex items-center rounded-xl overflow-hidden" style={{ ...FSTYLE, border: "1.5px solid transparent" }}>
-                <span className="pl-3 text-sm font-semibold select-none" style={{ color: "#4E1F12" }}>T</span>
-                <input type="number" value={bienPieces} min={1} max={20}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                    const v = Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 0)));
-                    setBienPieces(v > 0 ? String(v) : "");
-                  }}
-                  placeholder="2" className="flex-1 pl-1 pr-3 py-2.5 text-sm bg-transparent focus:outline-none focus:ring-0" style={{ color: "#1A1612" }} />
-              </div>
-            </div>
-            <div style={{ width: 100 }}>
-              <label className={LBL} style={{ color: "#4E1F12" }}>Surface (m²)</label>
-              <input type="number" value={bienSurface}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setBienSurface(e.target.value)}
-                placeholder="45" className={FIELD} style={FSTYLE} />
-            </div>
-          </div>
-
-          {/* Commentaires */}
-          <div>
-            <label className={LBL} style={{ color: "#4E1F12" }}>Commentaires</label>
-            <textarea value={bienDescription}
-              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setBienDescription(e.target.value)}
-              placeholder="Notes, contexte de l'investissement…"
-              rows={3} className={`${FIELD} resize-none`} style={FSTYLE} />
-          </div>
-        </div>
-
-        {/* Divider */}
-        <div className="w-full" style={{ height: "1.5px", background: "rgba(26,22,18,0.1)" }} />
-      </div>
-
-      {/* BOTTOM — rapport gratuit puis rapports détaillés, sur une colonne plus large */}
-      <div className="flex-1 px-6 pt-10 pb-14" style={{ maxWidth: 1000, margin: "0 auto", width: "100%" }}>
-        <div className="w-full">
-          <div className="flex items-center justify-center gap-4 mb-7">
-            <div className="w-11 h-11 rounded-full flex items-center justify-center text-lg font-bold flex-shrink-0"
-              style={{ background: "#1A7A52", color: "#fff" }}>✓</div>
-            <h1 className="font-bold text-center" style={{ fontSize: "clamp(1.6rem,2.8vw,2.2rem)", color: "#4E1F12", letterSpacing: "-0.03em", lineHeight: 1.1 }}>
-              Votre rapport est prêt
-            </h1>
-          </div>
-
-          {/* ── Rapport gratuit, bouton principal et centré ── */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="hidden md:block" />
-            <button onClick={() => generatePdf("onepage-pdf")}
-              className="rounded-xl flex items-center gap-3 text-left transition-all hover:scale-[1.02] active:scale-[0.99]"
-              style={{ background: "#1A7A52", padding: "16px 20px", border: "none", cursor: "pointer", minHeight: 72, boxShadow: "0 6px 18px rgba(26,122,82,0.28)" }}>
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full flex-shrink-0"
-                style={{ background: "#F5F0E8", color: "#1A7A52" }}>GRATUIT</span>
-              <span className="text-sm font-bold leading-snug flex-1" style={{ color: "#F5F0E8" }}>
-                Votre simulation :<br />one page
-              </span>
-              <span style={{ color: "#F5F0E8", fontSize: 18, fontWeight: 800, lineHeight: 1, flexShrink: 0 }}>→</span>
-            </button>
-            <div className="hidden md:block" />
-          </div>
-          <p className="text-center text-[12px] mt-2.5" style={{ color: "rgba(26,22,18,0.45)" }}>
-            Une page, sans inscription : budget, revenus, fiscalité et trésorerie de votre projet.
-          </p>
-
-          {/* ── Section premium ── */}
-          <div className="rounded-2xl mt-10 overflow-hidden" style={{ background: "#241008", border: "1.5px solid rgba(201,91,42,0.45)", boxShadow: "0 14px 40px rgba(26,22,18,0.22)" }}>
-
-            {/* Bandeau */}
-            <div className="px-5 py-4 md:px-7 md:py-5" style={{ background: "linear-gradient(135deg,#3A1608 0%,#4E1F12 55%,#6B2D12 100%)", borderBottom: "1px solid rgba(201,91,42,0.35)" }}>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 mb-2">
-                <span className="text-[11px] font-bold px-3 py-1 rounded-full tracking-[0.16em]"
-                  style={{ background: "#C95B2A", color: "#F5F0E8" }}>★ PREMIUM</span>
-                {!estAbonne && (
-                  <span className="text-[11px] font-semibold px-3 py-1 rounded-full"
-                    style={{ background: "rgba(245,240,232,0.12)", color: "rgba(245,240,232,0.8)" }}>Réservé aux abonnés</span>
-                )}
-              </div>
-              <h2 className="text-center font-bold" style={{ fontSize: "clamp(1.25rem,2.2vw,1.6rem)", color: "#F5F0E8", letterSpacing: "-0.02em", lineHeight: 1.15 }}>
-                Les trois rapports détaillés
-              </h2>
-              <p className="text-center text-[13px] mt-2 mx-auto" style={{ color: "rgba(245,240,232,0.62)", maxWidth: 480, lineHeight: 1.55 }}>
-                Toute votre simulation développée : projection année par année, fiscalité, revente et dossier prêt à présenter à votre banque.
-              </p>
-            </div>
-
-            {/* Les trois rapports */}
-            <div className="p-4 md:p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
-              {RAPPORTS.map(r => (
-                <div key={r.cle} className="rounded-xl flex flex-col overflow-hidden"
-                  style={{ background: "rgba(245,240,232,0.05)", border: "1px solid rgba(245,240,232,0.12)" }}>
-
-                  {/* En-tête coloré du rapport */}
-                  <div className="px-4 py-3 flex items-center gap-2.5" style={{ background: r.bg }}>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0"
-                      style={{ background: r.accent, color: r.bg }}>PDF</span>
-                    <span className="text-[15px] font-bold flex-1" style={{ color: "#F5F0E8", letterSpacing: "-0.01em" }}>{r.nom}</span>
-                    {!estAbonne && <span style={{ fontSize: 14, lineHeight: 1, flexShrink: 0 }}>🔒</span>}
-                  </div>
-
-                  {/* Ce que contient le rapport */}
-                  <ul className="px-4 py-3.5 space-y-2 flex-1">
-                    {r.points.map((pt, i) => (
-                      <li key={i} className="flex gap-2 text-[12.5px]" style={{ color: "rgba(245,240,232,0.78)", lineHeight: 1.5 }}>
-                        <span style={{ color: r.accent, flexShrink: 0, fontWeight: 800 }}>·</span>
-                        <span>{pt}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  {/* Action */}
-                  <button onClick={() => demanderPdf(r.cle)}
-                    className="mx-4 mb-4 rounded-lg py-2.5 text-[13px] font-bold transition-all hover:opacity-[0.88] active:scale-[0.99]"
-                    style={{ background: estAbonne ? r.accent : "rgba(245,240,232,0.10)", color: estAbonne ? r.bg : "#F5F0E8", border: estAbonne ? "none" : "1px solid rgba(245,240,232,0.22)", cursor: "pointer" }}>
-                    {estAbonne ? "Générer le PDF →" : "🔒 Débloquer"}
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {!estAbonne && (
-              <div className="px-5 pb-5 md:px-7 md:pb-6 text-center">
-                <button onClick={() => { setPendingPdf(null); setShowPayPopup(true); }}
-                  className="w-full md:w-auto md:px-10 py-3.5 rounded-xl text-[15px] font-bold transition-opacity hover:opacity-[0.88]"
-                  style={{ background: "#C95B2A", color: "#F5F0E8", border: "none", cursor: "pointer" }}>
-                  Débloquer les trois rapports
-                </button>
-                <p className="text-[12px] mt-3" style={{ color: "rgba(245,240,232,0.5)" }}>
-                  Déjà abonné ? <Link href="/tarifs" className="underline" style={{ color: "rgba(245,240,232,0.75)" }}>Voir les abonnements</Link>
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+    <CadreSimulation>
+      <ChoixRapports bien={bien} modifier={setBien} prix={Number(form.prix)}
+        saison={isSaisonnierRef.current} reel={selectedRegimeRef.current !== "micro"}
+        credit={resultats.montantCredit > 0} composants={amortModeRef.current === "composant"}
+        apercu={apercu} ouvrir={() => generatePdf("onepage-pdf")}
+        acces={estAbonne} demander={demanderPdf}
+        debloquer={() => { setPendingPdf(null); setShowPayPopup(true); }} />
 
       {showPayPopup && form && (
         <PopupPaiementUnite
           onClose={() => { setShowPayPopup(false); setPendingPdf(null); }}
           simulationData={{
-            form,
+            form, bienInfo: bien,
             amortPct: amortPctRef.current,
             amortMode: amortModeRef.current,
             amortDureeEnsemble: amortDureeEnsembleRef.current,
@@ -3863,12 +3625,6 @@ ${pageSaison}
         />
       )}
 
-      <footer style={{ borderTop: "0.5px solid rgba(26,22,18,0.08)" }} className="py-8 px-4">
-        <div className="max-w-6xl mx-auto flex justify-between items-center">
-          <Link href="/"><Logo /></Link>
-          <p className="text-xs" style={{ color: "rgba(26,22,18,0.35)" }}>© 2026 toutlmnp</p>
-        </div>
-      </footer>
-    </main>
+    </CadreSimulation>
   );
 }

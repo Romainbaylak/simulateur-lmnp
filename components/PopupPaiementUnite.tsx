@@ -1,4 +1,5 @@
 "use client";
+import DialogueRapport from "./DialogueRapport";
 import Link from "next/link";
 import { useStripeCheckout } from "@/lib/useStripeCheckout";
 import type { SimulationData } from "@/lib/computeResultats";
@@ -22,75 +23,21 @@ export default function PopupPaiementUnite({ onClose, simulationData }: Props) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-4"
-      style={{ background: "rgba(26,22,18,0.55)", backdropFilter: "blur(2px)" }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div
-        className="relative w-full max-w-sm rounded-2xl p-8"
-        style={{ background: "#F5F0E8", boxShadow: "0 24px 60px rgba(26,22,18,0.22)", border: "0.5px solid rgba(26,22,18,0.1)" }}
-      >
-        {/* Close */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full transition-opacity hover:opacity-70"
-          style={{ background: "rgba(26,22,18,0.08)", color: "#1A1612", fontSize: 16 }}
-        >×</button>
-
-        {/* Header */}
-        <div className="text-center mb-6">
-          <h2 className="font-medium text-xl" style={{ color: "#4E1F12", letterSpacing: "-0.02em" }}>
-            Débloquer ce rapport
-          </h2>
-        </div>
-
-        {/* Features */}
-        <ul className="space-y-2.5 mb-6">
-          {[
-            "7 pages de rapport complet",
-            "Tableaux d'emprunt & d'amortissement",
-            "Export PDF du rapport complet",
-            "+ Second rapport financier pour la banque",
-          ].map((f) => (
-            <li key={f} className="flex items-center gap-3 text-sm" style={{ color: "rgba(26,22,18,0.75)" }}>
-              <span className="w-4 h-4 rounded-full flex items-center justify-center text-[10px] flex-shrink-0"
-                style={{ background: "rgba(201,91,42,0.15)", color: "#C95B2A" }}>✓</span>
-              {f}
-            </li>
-          ))}
-        </ul>
-
-        {/* CTA paiement unique */}
-        <button
-          onClick={handlePay}
-          disabled={loading}
-          className="w-full py-4 rounded-xl font-semibold text-base transition-opacity hover:opacity-[0.88] disabled:opacity-60 mb-3"
-          style={{ backgroundColor: "#C95B2A", color: "#F5F0E8" }}
-        >
-          {loading ? "Redirection…" : (
-            <>
-              <div>Payer 2,99 €</div>
-              <div className="text-xs font-normal opacity-80 mt-0.5">paiement unique · accès immédiat</div>
-            </>
-          )}
-        </button>
-
-        {error && (
-          <p className="text-xs text-center mb-3" style={{ color: "#B03A2A" }}>{error}</p>
-        )}
-
-        {/* CTA abonnement */}
-        <Link
-          href="/tarifs"
-          onClick={onClose}
-          className="w-full py-4 rounded-xl font-semibold text-base transition-opacity hover:opacity-[0.88] flex flex-col items-center"
-          style={{ backgroundColor: "#1A1612", color: "#F5F0E8", display: "flex" }}
-        >
-          <span>Abonnement à partir de 7,99 €</span>
-          <span className="text-xs font-normal opacity-60 mt-0.5">simulations illimitées + PDF inclus</span>
-        </Link>
-      </div>
-    </div>
+    <DialogueRapport titre="Rapports détaillés" fermer={onClose}>
+      <p className="text-[#705C50] mb-5">Retrouvez la synthèse, le rapport complet et le dossier bancaire de votre projet.</p>
+      <button type="button" onClick={handlePay} disabled={loading}
+        className="w-full py-3.5 rounded-2xl font-bold bg-[#B54B1D] hover:bg-[#A94319] text-white disabled:opacity-60">
+        {loading ? "Redirection…" : <>
+          <span className="block">Payer 2,99 €</span>
+          <span className="block mt-0.5 text-sm font-normal">Paiement unique pour cette simulation</span>
+        </>}
+      </button>
+      {error && <p role="alert" className="text-sm text-center mt-3 text-[#A43F1A]">{error}</p>}
+      <Link href="/tarifs" onClick={onClose}
+        className="block text-center mt-3 py-3.5 rounded-2xl border border-[#4E1F12]/20 hover:bg-[#F3ECE3]">
+        <strong className="block">Voir les abonnements</strong>
+        <span className="block mt-0.5 text-sm text-[#705C50]">À partir de 7,99 € par mois</span>
+      </Link>
+    </DialogueRapport>
   );
 }
