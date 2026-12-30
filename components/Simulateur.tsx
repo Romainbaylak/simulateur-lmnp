@@ -18,7 +18,8 @@ import { usePlan } from "./PlanBadge";
 import PopupSimLimite from "./PopupSimLimite";
 import PopupProfilInvestisseur from "./PopupProfilInvestisseur";
 import PopupDonneesEstimees from "./PopupDonneesEstimees";
-import { computeProjection, computeResultats, type SimulationForm as FormState, type TMI } from "@/lib/computeResultats";
+import { simulerAmortissement } from "@/lib/equilibreAmortissement";
+import { computeResultats, type SimulationForm as FormState, type TMI } from "@/lib/computeResultats";
 import { lireBienPartage, tauxNotaire } from "@/lib/bienPartage";
 import { fourchetteLoyer, type AnnonceExtraite, type Estimation } from "@/lib/estimations";
 import { chargerProfilCompte, lireProfilLocal, type ProfilInvestisseur } from "@/lib/profilInvestisseur";
@@ -101,7 +102,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const amortRowRef = useRef<HTMLDivElement>(null);
   const connectorAreaRef = useRef<HTMLDivElement>(null);
   const [amortMode, setAmortMode] = useState<"ensemble" | "composant" | null>(null);
-  const [amortDureeEnsemble, setAmortDureeEnsemble] = useState(25);
+  const [dureeManuelle, setDureeManuelle] = useState<number | null>(null);
   const [amortDureeMobilier, setAmortDureeMobilier] = useState(10);
   const [amortDureeTravaux, setAmortDureeTravaux] = useState(20);
   const [amortDureeNotaire, setAmortDureeNotaire] = useState(25);
@@ -184,7 +185,10 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
       if (d.tauxOccHaut != null) setTauxOccHaut(d.tauxOccHaut);
       if (d.amortPct != null) setAmortPct(d.amortPct);
       if (d.amortMode != null) setAmortMode(d.amortMode);
-      if (d.amortDureeEnsemble >= 5 && d.amortDureeEnsemble <= 100) setAmortDureeEnsemble(d.amortDureeEnsemble);
+      if (d.amortAuto !== true && (d.amortMode || d.amortAuto === false) &&
+          Number.isInteger(d.amortDureeEnsemble) && d.amortDureeEnsemble >= 5 && d.amortDureeEnsemble <= 100) {
+        setDureeManuelle(d.amortDureeEnsemble);
+      }
       if (d.amortDureeMobilier != null) setAmortDureeMobilier(d.amortDureeMobilier);
       if (d.amortDureeTravaux != null) setAmortDureeTravaux(d.amortDureeTravaux);
       if (d.amortDureeNotaire != null) setAmortDureeNotaire(d.amortDureeNotaire);
@@ -210,39 +214,44 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // L'analyse, le réglage de l'amortissement et le bilan partagent la même projection.
+  const formCalcul = useMemo(() => isSaisonnier ? { ...form, loyer: "", chargesLoyer: "0" } : form, [form, isSaisonnier]);
+  const simulation = useMemo(() => {
+    if (!showResults) return null;
+    if (isSaisonnier && (!(Number(prixNuitee) > 0) || !occupationValide({ bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut }))) return null;
+    const nuit = (taux: string) => loyerSaisonnier(Number(prixNuitee), Number(taux));
+    const mode = amortMode ?? "ensemble";
+    const etude = simulerAmortissement(formCalcul, isSaisonnier ? nuit(tauxOccMoyen) : Number(formCalcul.loyer) || 0,
+      { amortPct, amortMode: mode, composants, isSaisonnier, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire },
+      dureeManuelle);
+    if (!etude) return null;
+    // Un seul plan d'amortissement pour toutes les hypothèses d'occupation.
+    const scenario = (taux: string) => computeResultats(formCalcul, nuit(taux), amortPct, mode, etude.duree,
+      composants, true, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire);
+    return { ...etude, triple: isSaisonnier ? {
+      bas: scenario(tauxOccBas), moyen: etude.resultat, haut: scenario(tauxOccHaut),
+    } : null };
+  }, [showResults, formCalcul, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
+      amortPct, amortMode, dureeManuelle, composants, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire]);
+  const resultats = simulation?.resultat ?? null;
+  const resultatsTriple = simulation?.triple ?? null;
+  const amortDureeEnsemble = simulation?.duree ?? dureeManuelle ?? 25;
+
   useEffect(() => {
     if (!brouillonLu) return;
     // Sauvegarde automatique à chaque changement
     try {
       sessionStorage.setItem(FORM_KEY, JSON.stringify({
         form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
-        amortPct, amortMode, amortDureeEnsemble,
+        amortPct, amortMode, amortDureeEnsemble, amortAuto: dureeManuelle === null,
         amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
         composants, selectedRegime: choixManuel, annonceLue, estimations,
       }));
     } catch { /* ignore */ }
   }, [brouillonLu, form, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
-      amortPct, amortMode, amortDureeEnsemble,
+      amortPct, amortMode, amortDureeEnsemble, dureeManuelle,
       amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
       composants, choixManuel, annonceLue, estimations]);
-
-  // Un seul calcul pour la saisie, les ajustements et les simulations rouvertes.
-  // Une saisie incomplète ne doit jamais afficher les chiffres du tarif précédent.
-  const formCalcul = useMemo(() => isSaisonnier ? { ...form, loyer: "", chargesLoyer: "0" } : form, [form, isSaisonnier]);
-  const { resultats, resultatsTriple } = useMemo(() => {
-    const vide = { resultats: null, resultatsTriple: null };
-    if (!showResults) return vide;
-    const calculer = (mensuel: number) => computeResultats(
-      formCalcul, mensuel, amortPct, amortMode ?? "ensemble", amortDureeEnsemble, composants,
-      isSaisonnier, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
-    );
-    if (!isSaisonnier) return { resultats: calculer(Number(formCalcul.loyer) || 0), resultatsTriple: null };
-    if (!(Number(prixNuitee) > 0) || !occupationValide({ bas: tauxOccBas, moyen: tauxOccMoyen, haut: tauxOccHaut })) return vide;
-    const scenario = (taux: string) => calculer(loyerSaisonnier(Number(prixNuitee), Number(taux)));
-    const triple = { bas: scenario(tauxOccBas), moyen: scenario(tauxOccMoyen), haut: scenario(tauxOccHaut) };
-    return { resultats: triple.moyen, resultatsTriple: triple };
-  }, [showResults, formCalcul, isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut,
-      amortPct, amortMode, amortDureeEnsemble, composants, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire]);
 
   // Sans choix explicite, le régime suit le meilleur cash-flow de l’année 1.
   const selectedRegime = choixManuel ?? (resultats ? comparerRegimes(resultats).meilleur : null) ?? "reel";
@@ -423,6 +432,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     }));
     setIsSaisonnier(false);
     setPrixNuitee("");
+    setAmortMode(null);
+    setDureeManuelle(null);
+    setAmortPct(85);
+    setComposants(composantsParDefaut);
+    setAmortDureeMobilier(10);
+    setAmortDureeTravaux(20);
+    setAmortDureeNotaire(25);
     setShowResults(false);
     setChoixManuel(null);
     setAnnonceLue(a);
@@ -596,38 +612,12 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   // mode "choix"    : sous les tableaux de comparaison, les deux régimes tracés.
   // mode "resultat" : sur le compte rendu, seul le régime retenu est conservé.
   const renderGrapheCashflow = (mode: "choix" | "resultat") => {
-    if (!resultats || (form.duree || 0) < 2) return null;
+    if (!simulation || !resultats || (form.duree || 0) < 2) return null;
     const C_REEL = "#1A6644";
     const C_BIC = "#C95B2A";
     const dureeAns = form.duree || 20;
-    const taux = parseFloat(form.taux) / 100 || 0;
-    const prixG = parseFloat(form.prix) || 0;
-    const travauxG = parseFloat(form.travaux) || 0;
-    const notaireG = parseFloat(form.notaire) || 0;
-    const mobilierG = parseFloat(form.mobilier) || 0;
     const aCredit = resultats.montantCredit > 0;
-
-    // Moteur partagé avec les rapports PDF : mêmes chiffres partout
-    const baseParams = {
-      prix: prixG, travaux: travauxG, mobilier: mobilierG, notaire: notaireG,
-      montantCredit: resultats.montantCredit,
-      duree: dureeAns,
-      taux,
-      loyerAnnuel: resultats.loyerAnnuel,
-      chargesLocatairesAnnuel: resultats.chargesLocatairesAnnuel,
-      chargesAnnuelles: resultats.chargesAnnuelles,
-      assuranceEmprunteurAnnuel: resultats.assuranceEmprunteurAnnuel,
-      tmi: form.tmi,
-      amortPct,
-      amortMode: (amortMode ?? "ensemble") as "ensemble" | "composant",
-      amortDureeEnsemble,
-      composants,
-      amortDureeMobilier, amortDureeTravaux, amortDureeNotaire,
-      isSaisonnier,
-      horizon: dureeAns + 1,
-    };
-    const projReel = computeProjection({ ...baseParams, isMicro: false });
-    const projBic = computeProjection({ ...baseParams, isMicro: true });
+    const { reel: projReel, micro: projBic } = simulation;
 
     if (mode === "choix") {
       return <ProjectionCashflow key={dureeAns} duree={dureeAns} credit={aCredit}
@@ -1514,7 +1504,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
           </>
         )}
         <div>
-          {showResults && etape !== "montants" && resultats && (
+          {showResults && etape !== "montants" && simulation && resultats && (
               <>
               {etape === "bilan" ? (
               /* ─── PAGE FINALE ─── */
@@ -2228,7 +2218,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 <ModeAmortissement form={form} r={resultats}
                   mode={amortMode ?? "ensemble"} choisir={setAmortMode}
                   part={amortPct} modifierPart={setAmortPct}
-                  duree={amortDureeEnsemble} modifierDuree={setAmortDureeEnsemble}
+                  duree={amortDureeEnsemble} modifierDuree={setDureeManuelle}
+                  automatique={dureeManuelle === null} equilibre={simulation.equilibre} saisonnier={isSaisonnier}
                   composants={composants} modifierComposants={setComposants}
                   autres={[
                     { nom: "Mobilier", montant: Number(form.mobilier), duree: amortDureeMobilier, modifier: setAmortDureeMobilier },
@@ -2362,7 +2353,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
           isSignedIn={!!isSignedIn}
           plan={(currentPlan || "free") as Plan}
           userId={user?.id}
-          simulationData={{ form: formCalcul, amortPct, amortMode, amortDureeEnsemble, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire, composants, savedAt: Date.now(), isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut, resultatsTriple, resultats, selectedRegime }}
+          simulationData={{ form: formCalcul, amortPct, amortMode, amortAuto: dureeManuelle === null, amortDureeEnsemble, amortDureeMobilier, amortDureeTravaux, amortDureeNotaire, composants, savedAt: Date.now(), isSaisonnier, prixNuitee, tauxOccBas, tauxOccMoyen, tauxOccHaut, resultatsTriple, resultats, selectedRegime }}
           onClose={() => setShowSauvegarder(false)}
           onSaved={() => setShowSauvegarder(false)}
         />
