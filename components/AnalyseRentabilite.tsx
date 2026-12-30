@@ -284,7 +284,7 @@ export default function AnalyseRentabilite({ r, saison, reglages, choix, choisir
           }) : <DetailFiscal r={r} abattement={abattement} />}
         </details>
         {children && <details className="mt-3 border-t border-[#4E1F12]/10">
-          <summary className="cursor-pointer pt-3 text-sm text-[#923B18] font-semibold">{r.montantCredit > 0 ? "Cash-flow pendant et après l’emprunt" : "Évolution du cash-flow"}</summary>
+          <summary className="cursor-pointer pt-3 text-sm text-[#923B18] font-semibold">Évolution du cash-flow dans le temps</summary>
           {children}
         </details>}
       </section>

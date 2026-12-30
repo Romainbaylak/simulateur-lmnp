@@ -148,14 +148,6 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
   const [showPDFStarter, setShowPDFStarter] = useState(false);
   const [pdfWeekCount, setPdfWeekCount] = useState(0);
   const [showSauvegarder, setShowSauvegarder] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
-  useEffect(() => {
-    const check = () => setIsMobile(window.innerWidth < 768);
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, []);
-
   // ── Persistance formulaire dans sessionStorage ────────────────────────────
   const FORM_KEY = "lmnp_form_draft";
   const [brouillonLu, setBrouillonLu] = useState(false);
@@ -638,7 +630,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
     const projBic = computeProjection({ ...baseParams, isMicro: true });
 
     if (mode === "choix") {
-      return <ProjectionCashflow key={dureeAns} duree={dureeAns} credit={aCredit} mobile={isMobile}
+      return <ProjectionCashflow key={dureeAns} duree={dureeAns} credit={aCredit}
         reel={projReel} micro={projBic} />;
     }
 
