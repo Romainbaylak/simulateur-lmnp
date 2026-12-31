@@ -181,7 +181,7 @@ export function completerAnnonce(a: AnnonceExtraite): {
   } else {
     const l = estimerLoyer(a.villeKey, type, surface);
     if (l && l > 0) pousser("loyer", "Loyer mensuel hors charges", l, `${fEuro(l)}/mois`,
-      `Loyer meublé médian à ${a.villeLabel ?? "cette commune"} (Observatoire des loyers), appliqué à ${surface} m².`);
+      `Loyer meublé médian à ${a.villeLabel ?? "cette commune"} (Observatoire des loyers), appliqué à ${surface.toLocaleString("fr-FR")} m².`);
   }
 
   // Les budgets mobilier et entretien sont laissés à la saisie de l’investisseur.

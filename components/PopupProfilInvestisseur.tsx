@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useEffect, useRef, useState } from "react";
 import FenetreSimulation from "./FenetreSimulation";
 import { useUser } from "@clerk/nextjs";
@@ -161,8 +162,8 @@ export default function PopupProfilInvestisseur({ resume, lots, onChoisirLot, vi
             <div className="grid grid-cols-2 items-end gap-3">
               <div>
                 <label htmlFor="profil-apport" className={ETIQ}>Apport (€)</label>
-                <input type="number" id="profil-apport" min="0" value={p.apport}
-                  onChange={e => maj("apport", e.target.value)}
+                <ChampNombre id="profil-apport" min="0" value={p.apport}
+                  onValueChange={v => maj("apport", v)}
                   placeholder="0" className={CHAMP} style={CHAMP_STYLE} />
               </div>
               <div>

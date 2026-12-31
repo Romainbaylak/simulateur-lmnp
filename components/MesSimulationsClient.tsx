@@ -96,7 +96,7 @@ function SimulationCard({ sim, onDelete }: { sim: SavedSimulation; onDelete: () 
           )}
           {surface > 0 && (
             <span style={{ background: "rgba(245,240,232,0.12)", color: "#F5F0E8", borderRadius: 4, padding: "2px 8px", fontSize: 11, fontWeight: 500 }}>
-              {surface} m²
+              {surface.toLocaleString("fr-FR")} m²
             </span>
           )}
           {isSaisonnier && (

@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
+import { afficherNombre } from "@/lib/nombres";
 import CadreSimulation from "@/components/CadreSimulation";
 import ChoixRapports, { type RapportDetaille } from "./ChoixRapports";
 import {
@@ -148,9 +149,9 @@ export default function RapportInner() {
       ? new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v)
       : new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
     const fN = (v: number) => Math.round(v).toLocaleString("fr-FR");
-    const fP = (v: number, d = 2) => v.toFixed(d).replace(".", ",") + " %";
+    const fP = (v: number, d = 2) => afficherNombre(v.toFixed(d)) + " %";
     // pourcentage « propre » : pas de décimales quand la valeur est entière
-    const fPc = (v: number, d = 2) => (Math.abs(v - Math.round(v)) < 0.005 ? String(Math.round(v)) : v.toFixed(d).replace(".", ",")) + " %";
+    const fPc = (v: number, d = 2) => (Math.abs(v - Math.round(v)) < 0.005 ? fN(v) : afficherNombre(v.toFixed(d))) + " %";
     const sE = (v: number) => (v >= 0 ? "+" : "−") + fE(Math.abs(v));
     const col = (v: number) => v >= 0 ? "#1A6644" : "#B03A2A";
 
@@ -309,8 +310,8 @@ export default function RapportInner() {
       { label: "Scénario de départ", dLoyer: 1, dCharges: 0 },
       { label: "Un mois sans loyer", dLoyer: 11 / 12, dCharges: 0 },
       { label: "Loyer réduit de 10 %", dLoyer: 0.9, dCharges: 0 },
-      { label: "1 000 € de charges en plus / an", dLoyer: 1, dCharges: 1000 },
-      { label: "Deux mois sans loyer<br>+ 2 000 € de charges", dLoyer: 10 / 12, dCharges: 2000 },
+      { label: "1 000 € de charges en plus / an", dLoyer: 1, dCharges: 1000 },
+      { label: "Deux mois sans loyer<br>+ 2 000 € de charges", dLoyer: 10 / 12, dCharges: 2000 },
     ].map(s => ({ ...s, a1: stress(1, s.dLoyer, s.dCharges), a2: stress(anneeStress2, s.dLoyer, s.dCharges) }));
     const pireA2 = scenarios[scenarios.length - 1].a2;
 
@@ -1148,7 +1149,7 @@ ${body}
     const abattPct = isSaisonnier ? 0.30 : 0.50;
 
     const fE = (v: number) => new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
-    const fP = (v: number, d = 2) => v.toFixed(d).replace(".", ",") + " %";
+    const fP = (v: number, d = 2) => afficherNombre(v.toFixed(d)) + " %";
 
     const prix = parseFloat(f.prix) || 0;
     const travaux = parseFloat(f.travaux) || 0;
@@ -2215,8 +2216,8 @@ ${isSaisonnier ? `
       ? new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v)
       : new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
     const fN = (v: number) => Math.round(v).toLocaleString("fr-FR");
-    const fP = (v: number, d = 2) => v.toFixed(d).replace(".", ",") + " %";
-    const fX = (v: number) => v.toFixed(2).replace(".", ",") + "×";
+    const fP = (v: number, d = 2) => afficherNombre(v.toFixed(d)) + " %";
+    const fX = (v: number) => afficherNombre(v.toFixed(2)) + "×";
     const sE = (v: number) => (v >= 0 ? "+" : "−") + fE(Math.abs(v));
     const sE2 = (v: number) => (v >= 0 ? "+" : "−") + fE2(Math.abs(v));
     const col = (v: number) => v >= 0 ? "#1A6644" : "#B03A2A";
@@ -2292,8 +2293,8 @@ ${isSaisonnier ? `
       { label: "Loyers −10 %", kL: 0.90, dC: 0 },
       { label: "Loyers −20 %", kL: 0.80, dC: 0 },
       { label: "1 mois sans loyer", kL: 11 / 12, dC: 0 },
-      { label: "Charges +1 000 €", kL: 1, dC: 1000 },
-      { label: "2 mois vides +2 000 €", kL: 10 / 12, dC: 2000 },
+      { label: "Charges +1 000 €", kL: 1, dC: 1000 },
+      { label: "2 mois vides +2 000 €", kL: 10 / 12, dC: 2000 },
     ];
 
     /* ── Tout ce qui découle d'un niveau de recettes ────────────────────────── */
@@ -2691,7 +2692,7 @@ ${infoClef(
         montantCredit > prix
           ? `La dette dépasse le prix du bien de <strong>${fE(montantCredit - prix)}</strong>, c'est-à-dire les frais d'acquisition : il n'y a pas de marge de garantie initiale sur cette base de prix. Elle se reconstitue par l'amortissement du capital — <strong>${fE(CR.proj[0].capitalRembourse)}</strong> dès la première année, et la dette repasse sous le prix d'achat en année <strong>${(CR.proj.find(y => y.capitalFin <= prix)?.year ?? duree)}</strong>. L'échéance de ${fE2(echeanceTotale)} est couverte ${fX(CR.dscr)} par le revenu d'exploitation.`
           : apport > 0
-            ? `L'apport de <strong>${fE(apport)}</strong> ramène la dette à <strong>${prix > 0 ? fP(montantCredit / prix * 100, 1) : "—"}</strong> du prix d'achat et l'échéance à ${fE2(echeanceTotale)} par mois. Le revenu d'exploitation la couvre ${fX(CR.dscr)} ; chaque euro d'apport supplémentaire allège l'échéance d'environ <strong>${fE2(montantCredit > 0 ? echeanceTotale / montantCredit * 1000 : 0)}</strong> par tranche de 1 000 €.`
+            ? `L'apport de <strong>${fE(apport)}</strong> ramène la dette à <strong>${prix > 0 ? fP(montantCredit / prix * 100, 1) : "—"}</strong> du prix d'achat et l'échéance à ${fE2(echeanceTotale)} par mois. Le revenu d'exploitation la couvre ${fX(CR.dscr)} ; chaque euro d'apport supplémentaire allège l'échéance d'environ <strong>${fE2(montantCredit > 0 ? echeanceTotale / montantCredit * 1000 : 0)}</strong> par tranche de 1 000 €.`
             : `Le projet est financé sans emprunt : le revenu net d'exploitation de <strong>${fE(CR.noi)}</strong> est intégralement disponible avant impôt, et aucun risque de refinancement ne pèse sur l'opération.`)}`,
     });
 
@@ -3087,7 +3088,7 @@ ${body}
       ? new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v)
       : new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
     const fN = (v: number) => Math.round(v).toLocaleString("fr-FR");
-    const fP = (v: number, d = 2) => v.toFixed(d).replace(".", ",") + " %";
+    const fP = (v: number, d = 2) => afficherNombre(v.toFixed(d)) + " %";
     const sE = (v: number) => (v >= 0 ? "+" : "−") + fE(Math.abs(v));
 
     /* ── Couleurs ─────────────────────────────────────────────────────────── */
@@ -3519,7 +3520,7 @@ ${pageSaison}
   }
 
   const fiche = {
-    type: bien.type, ville: texteHtml(bien.ville.trim()), surface: texteHtml(bien.surface),
+    type: bien.type, ville: texteHtml(bien.ville.trim()), surface: texteHtml(afficherNombre(bien.surface)),
     pieces: texteHtml(bien.pieces), description: texteHtml(bien.description.trim()),
   };
   const apercu = buildOnePagePdfHtml(form, resultats, fiche);

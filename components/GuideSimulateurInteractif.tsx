@@ -17,10 +17,10 @@ const C = {
 };
 
 /* ── Exemple de simulation (fil conducteur de tout le guide) ──── */
-// Prix: 250 000 €, Notaire: 20 000 €, Mobilier: 5 000 €, Travaux: 0 €
-// Apport: 40 000 €, Crédit: 235 000 €, 20 ans, 3,5 %, Assurance emprunteur: 0,25 %
-// Loyer HC: 1 600 €/mois, Charges locataire: 50 €/mois
-// TF: 1 600 €/an, Copro: 1 000 €/an, Entretien: 500 €/an, Compta: 500 €/an, TMI: 30 %
+// Prix: 250 000 €, Notaire: 20 000 €, Mobilier: 5 000 €, Travaux: 0 €
+// Apport: 40 000 €, Crédit: 235 000 €, 20 ans, 3,5 %, Assurance emprunteur: 0,25 %
+// Loyer HC: 1 600 €/mois, Charges locataire: 50 €/mois
+// TF: 1 600 €/an, Copro: 1 000 €/an, Entretien: 500 €/an, Compta: 500 €/an, TMI: 30 %
 const EX = {
   prix: 250000, notaire: 20000, mobilier: 5000, travaux: 0, apport: 40000,
   credit: 235000, duree: 20, taux: 3.5, assEmprPct: 0.25,
@@ -97,7 +97,7 @@ const FICHES: Record<string, Fiche> = {
   mobilier: {
     label: "Mobilier (€)", type: "€",
     explication: "Ce que tu dépenses pour meubler : cuisine équipée, literie, électroménager, vaisselle. En LMNP c'est obligatoire — et ça s'amortit séparément sur 5 à 10 ans, donc ça réduit encore ta base imposable.",
-    astuce: "Compte 3 000 à 15 000 € selon le standing que tu vises.",
+    astuce: "Compte 3 000 à 15 000 € selon le standing que tu vises.",
   },
   travaux: {
     label: "Travaux (€)", type: "€",
@@ -117,11 +117,11 @@ const FICHES: Record<string, Fiche> = {
   taux: {
     label: "Taux d'intérêt annuel", type: "%",
     explication: "Ton taux annuel hors assurance. En 2026, compte 3,0 à 4,5 % selon ta durée et ton profil. Le simulateur calcule tes intérêts exacts de la 1re année — et au régime réel, tu les déduis intégralement.",
-    astuce: "0,5 % de taux en plus sur 235 000 € / 20 ans, c'est environ 60 €/mois de cash-flow en moins.",
+    astuce: "0,5 % de taux en plus sur 235 000 € / 20 ans, c'est environ 60 €/mois de cash-flow en moins.",
   },
   assEmpr: {
     label: "Assurance emprunteur", type: "% du capital emprunté/an",
-    explication: "Elle s'exprime en pourcentage annuel du capital emprunté — typiquement 0,10 à 0,40 %. Sur 235 000 € à 0,25 %, ça te fait 588 €/an, soit 49 €/mois. Tu la déduis comme charge financière au réel.",
+    explication: "Elle s'exprime en pourcentage annuel du capital emprunté — typiquement 0,10 à 0,40 %. Sur 235 000 € à 0,25 %, ça te fait 588 €/an, soit 49 €/mois. Tu la déduis comme charge financière au réel.",
     astuce: "Renégocie-la après un an : tu peux souvent diviser ce coût par deux.",
   },
 
@@ -146,22 +146,22 @@ const FICHES: Record<string, Fiche> = {
   tf: {
     label: "Taxe foncière", type: "€/an",
     explication: "Le montant figure sur l'avis de taxe foncière du bien. C'est une charge que tu déduis intégralement au régime réel, et souvent l'une des plus lourdes.",
-    astuce: "Demande le montant exact au vendeur avant de faire une offre. Une TF à 2 500 €/an, c'est un mois et demi de loyer qui part chaque année.",
+    astuce: "Demande le montant exact au vendeur avant de faire une offre. Une TF à 2 500 €/an, c'est un mois et demi de loyer qui part chaque année.",
   },
   copro: {
     label: "Charges de copropriété", type: "€/an",
     explication: "La part que tu ne récupères pas sur ton locataire : entretien des parties communes, ravalement, ascenseur. La part récupérable, elle, se saisit dans « Charges locataire ». Les deux sont déductibles au réel.",
-    astuce: "Compte 1 000 à 3 500 €/an selon la taille et l'ancienneté de l'immeuble. Demande les 3 derniers PV d'AG.",
+    astuce: "Compte 1 000 à 3 500 €/an selon la taille et l'ancienneté de l'immeuble. Demande les 3 derniers PV d'AG.",
   },
   pno: {
     label: "Assurance PNO / GLI", type: "% du loyer annuel",
-    explication: "Ton assurance Propriétaire Non Occupant (obligatoire) et, si tu la prends, la Garantie Loyers Impayés. Tu la saisis en % de ton loyer annuel : sur 19 200 €/an, 1 % = 192 €/an. Déductible au réel.",
+    explication: "Ton assurance Propriétaire Non Occupant (obligatoire) et, si tu la prends, la Garantie Loyers Impayés. Tu la saisis en % de ton loyer annuel : sur 19 200 €/an, 1 % = 192 €/an. Déductible au réel.",
     astuce: "PNO seule : 0,2 à 0,5 %. PNO + GLI : 2 à 4 % du loyer annuel.",
   },
   gestion: {
     label: "Gestion locative", type: "% du loyer HC/an",
     explication: "Si tu confies ton bien à une agence, compte 6 à 10 % du loyer HC. C'est entièrement déductible au réel. Si tu gères toi-même, laisse 0.",
-    astuce: "6 % sur 19 200 €/an, c'est 1 152 €/an — soit près de 100 €/mois de cash-flow en moins.",
+    astuce: "6 % sur 19 200 €/an, c'est 1 152 €/an — soit près de 100 €/mois de cash-flow en moins.",
   },
   entretien: {
     label: "Entretien courant", type: "€/an",
@@ -266,11 +266,11 @@ export function SectionBienFinancement() {
       entete="Bien & Financement"
       intro="Chaque champ de cette colonne détermine ce que ton projet te coûte vraiment : le montant que tu empruntes, ta mensualité, et la valeur que tu pourras amortir. Clique sur l'un d'eux pour savoir quoi y mettre."
       champs={[
-        { key: "prix", value: "250 000 €" },
-        { key: "notaire", value: "20 000 € (auto)", auto: true },
-        { key: "mobilier", value: "5 000 €" },
+        { key: "prix", value: "250 000 €" },
+        { key: "notaire", value: "20 000 € (auto)", auto: true },
+        { key: "mobilier", value: "5 000 €" },
         { key: "travaux", value: "0 €" },
-        { key: "apport", value: "40 000 €" },
+        { key: "apport", value: "40 000 €" },
         { key: "duree", value: "20 ans" },
         { key: "taux", value: "3,5 %" },
         { key: "assEmpr", value: "0,25 % / an" },
@@ -290,7 +290,7 @@ export function SectionLoyer() {
       colonnes={1}
       intro="C'est ici que tu déclares ce que ton bien te rapporte. La distinction entre loyer hors charges et charges locataire est essentielle : seul le premier compte dans ton rendement."
       champs={[
-        { key: "loyerHC", value: "1 600 €" },
+        { key: "loyerHC", value: "1 600 €" },
         { key: "chargesLoc", value: "50 €" },
         { key: "saisonnier", value: "Non cochée" },
       ]}
@@ -308,8 +308,8 @@ export function SectionAutresCharges() {
       entete="Autres charges déductibles"
       intro="Ce sont tes charges récurrentes, celles qui grignotent ton cash-flow tous les mois. Au régime réel, tu les déduis intégralement. Deux d'entre elles se saisissent en pourcentage — clique dessus, ce sont les plus souvent sous-estimées."
       champs={[
-        { key: "tf", value: "1 600 €/an" },
-        { key: "copro", value: "1 000 €/an" },
+        { key: "tf", value: "1 600 €/an" },
+        { key: "copro", value: "1 000 €/an" },
         { key: "pno", value: "0,3 % du loyer" },
         { key: "gestion", value: "0 % (autogéré)" },
         { key: "entretien", value: "500 €/an" },
@@ -369,7 +369,7 @@ export function SectionSaisonnier() {
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           {[
-            { label: "Loyer HC / mois (€)", val: "1 600", sub: "Hors charges locataire" },
+            { label: "Loyer HC / mois (€)", val: "1 600", sub: "Hors charges locataire" },
             { label: "Charges locataire / mois (€)", val: "50", sub: "Neutre — non inclus dans le rendement" },
           ].map(({ label, val, sub }) => (
             <div key={label}>
@@ -399,7 +399,7 @@ export function SectionRegimes() {
     {
       key: "bic" as const, label: "Micro-BIC", badge: "Abattement 50 %",
       color: "#1A1612",
-      points: ["Abattement forfaitaire de 50 % sur tes recettes", "Aucune comptabilité, déclaration simple", "Pas d'amortissement → tu es imposé sur 50 % de tes revenus", "Avantageux si tes charges réelles sont sous 50 % des revenus", "Plafonné à 77 700 € de recettes/an (meublé classique)"],
+      points: ["Abattement forfaitaire de 50 % sur tes recettes", "Aucune comptabilité, déclaration simple", "Pas d'amortissement → tu es imposé sur 50 % de tes revenus", "Avantageux si tes charges réelles sont sous 50 % des revenus", "Plafonné à 77 700 € de recettes/an (meublé classique)"],
       bas: true,
     },
   ] as const;
@@ -578,17 +578,17 @@ export function SectionChoisir() {
    Détail d'amortissement — réutilisé section 7 et section 9
 ══════════════════════════════════════════════════════════════════ */
 const COMPOSANTS = [
-  { label: "Gros œuvre (bâti)", pct: "45 %", duree: "40 ans", amtAn: "2 391 €/an" },
-  { label: "Toiture", pct: "15 %", duree: "25 ans", amtAn: "1 275 €/an" },
-  { label: "Aménagements intérieurs", pct: "20 %", duree: "15 ans", amtAn: "2 833 €/an" },
-  { label: "Installation électrique", pct: "10 %", duree: "20 ans", amtAn: "1 063 €/an" },
-  { label: "Étanchéité / plomberie", pct: "10 %", duree: "20 ans", amtAn: "1 063 €/an" },
+  { label: "Gros œuvre (bâti)", pct: "45 %", duree: "40 ans", amtAn: "2 391 €/an" },
+  { label: "Toiture", pct: "15 %", duree: "25 ans", amtAn: "1 275 €/an" },
+  { label: "Aménagements intérieurs", pct: "20 %", duree: "15 ans", amtAn: "2 833 €/an" },
+  { label: "Installation électrique", pct: "10 %", duree: "20 ans", amtAn: "1 063 €/an" },
+  { label: "Étanchéité / plomberie", pct: "10 %", duree: "20 ans", amtAn: "1 063 €/an" },
 ];
 
 function DetailComposants() {
   return (
     <>
-      <div style={{ fontSize: 12, color: "rgba(26,22,18,0.5)", marginBottom: 8 }}>Valeur amortissable de ton bien : 250 000 € × 85 % = <strong style={{ color: C.bleu }}>212 500 €</strong></div>
+      <div style={{ fontSize: 12, color: "rgba(26,22,18,0.5)", marginBottom: 8 }}>Valeur amortissable de ton bien : 250 000 € × 85 % = <strong style={{ color: C.bleu }}>212 500 €</strong></div>
       <div style={{ display: "grid", gap: 6 }}>
         {COMPOSANTS.map(({ label, pct, duree, amtAn }) => (
           <div key={label} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr", alignItems: "center", background: C.fondSec, borderRadius: 6, padding: "8px 12px", border: "0.5px solid rgba(26,22,18,0.08)", gap: 8 }}>
@@ -637,14 +637,14 @@ export function SectionAmortissement() {
 
       {mode === "composant" ? <DetailComposants /> : (
         <>
-          <div style={{ fontSize: 12, color: "rgba(26,22,18,0.5)", marginBottom: 8 }}>Valeur amortissable de ton bien : 250 000 € × 85 % = <strong style={{ color: C.bleu }}>212 500 €</strong>, sur une durée unique.</div>
+          <div style={{ fontSize: 12, color: "rgba(26,22,18,0.5)", marginBottom: 8 }}>Valeur amortissable de ton bien : 250 000 € × 85 % = <strong style={{ color: C.bleu }}>212 500 €</strong>, sur une durée unique.</div>
           <div style={{ display: "grid", gap: 8 }}>
             {[
-              { label: "Valeur amortissable", val: "212 500 €" },
+              { label: "Valeur amortissable", val: "212 500 €" },
               { label: "Durée d'amortissement", val: "25 ans" },
-              { label: "Amortissement bien / an", val: "8 500 €/an" },
-              { label: "+ Mobilier (5 000 € / 10 ans)", val: "500 €/an" },
-              { label: "+ Notaire (20 000 € / 25 ans)", val: "800 €/an" },
+              { label: "Amortissement bien / an", val: "8 500 €/an" },
+              { label: "+ Mobilier (5 000 € / 10 ans)", val: "500 €/an" },
+              { label: "+ Notaire (20 000 € / 25 ans)", val: "800 €/an" },
             ].map(({ label, val }) => (
               <div key={label} style={{ display: "flex", justifyContent: "space-between", background: C.fondSec, borderRadius: 6, padding: "9px 12px", border: "0.5px solid rgba(26,22,18,0.08)" }}>
                 <span style={{ fontSize: 13, color: "rgba(26,22,18,0.7)" }}>{label}</span>
@@ -680,9 +680,9 @@ export function SectionRecap() {
       <SousTitreRecap>1 · Le rappel de ta saisie</SousTitreRecap>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10 }}>
         {[
-          { titre: "Le bien", lignes: ["Prix d'achat : 250 000 €", "Notaire : 20 000 €", "Mobilier : 5 000 €", "Travaux : 0 €", "Investissement total : 275 000 €"] },
-          { titre: "Financement", lignes: ["Apport : 40 000 €", "Crédit : 235 000 €", "Durée : 20 ans — 3,5 %", "Mensualité : 1 363 €/mois", "+ Assurance : 49 €/mois"] },
-          { titre: "Charges annuelles", lignes: ["Taxe foncière : 1 600 €", "Copro : 1 000 €", "Entretien : 500 €", "Comptabilité : 500 €", "Assur. emprunteur : 588 €"] },
+          { titre: "Le bien", lignes: ["Prix d'achat : 250 000 €", "Notaire : 20 000 €", "Mobilier : 5 000 €", "Travaux : 0 €", "Investissement total : 275 000 €"] },
+          { titre: "Financement", lignes: ["Apport : 40 000 €", "Crédit : 235 000 €", "Durée : 20 ans — 3,5 %", "Mensualité : 1 363 €/mois", "+ Assurance : 49 €/mois"] },
+          { titre: "Charges annuelles", lignes: ["Taxe foncière : 1 600 €", "Copro : 1 000 €", "Entretien : 500 €", "Comptabilité : 500 €", "Assur. emprunteur : 588 €"] },
         ].map(({ titre, lignes }) => (
           <div key={titre} style={{ background: C.fondSec, borderRadius: 8, padding: "12px 14px", border: "0.5px solid rgba(26,22,18,0.1)" }}>
             <div style={{ fontWeight: 700, fontSize: 12, color: C.brun, marginBottom: 8 }}>{titre}</div>
@@ -760,7 +760,7 @@ export function SectionCashflow() {
           {[0, 400, 800, 1200].map(v => (
             <g key={v}>
               <line x1={PAD.left} y1={toY(v)} x2={W - PAD.right} y2={toY(v)} stroke="rgba(26,22,18,0.07)" strokeWidth={1} />
-              <text x={PAD.left - 6} y={toY(v) + 4} textAnchor="end" fontSize={9} fill="rgba(26,22,18,0.35)">{v > 0 ? `+${v}` : v} €</text>
+              <text x={PAD.left - 6} y={toY(v) + 4} textAnchor="end" fontSize={9} fill="rgba(26,22,18,0.35)">{v > 0 ? `+${v.toLocaleString("fr-FR")}` : v} €</text>
             </g>
           ))}
           <line x1={PAD.left} y1={zeroY} x2={W - PAD.right} y2={zeroY} stroke="rgba(26,22,18,0.2)" strokeWidth={1.5} strokeDasharray="4 3" />
@@ -857,11 +857,11 @@ const faqItems = [
   },
   {
     q: "Le remboursement du capital est-il une charge déductible ?",
-    a: "Non. Seuls tes intérêts d'emprunt le sont. Le capital que tu rembourses chaque mois augmente ton patrimoine — tu possèdes de plus en plus ton bien — mais ne réduit pas ta base imposable. Sur 235 000 € empruntés à 3,5 % sur 20 ans, ta mensualité de 1 363 € se décompose en ~685 € d'intérêts déductibles et ~678 € de capital non déductible.",
+    a: "Non. Seuls tes intérêts d'emprunt le sont. Le capital que tu rembourses chaque mois augmente ton patrimoine — tu possèdes de plus en plus ton bien — mais ne réduit pas ta base imposable. Sur 235 000 € empruntés à 3,5 % sur 20 ans, ta mensualité de 1 363 € se décompose en ~685 € d'intérêts déductibles et ~678 € de capital non déductible.",
   },
   {
     q: "Quel amortissement choisir : par composant ou global ?",
-    a: "La méthode par composant ventile ton bien en 5 à 6 éléments (gros œuvre, toiture, aménagements…), chacun amorti sur sa propre durée. Elle te génère souvent plus d'amortissements en début de période, mais demande une comptabilité précise. La méthode globale est plus simple : 85 % du prix sur 25 ans. Dans notre exemple, tu obtiens 9 925 €/an par composant contre 9 800 €/an en global — l'écart est faible ici. Demande conseil à ton expert-comptable.",
+    a: "La méthode par composant ventile ton bien en 5 à 6 éléments (gros œuvre, toiture, aménagements…), chacun amorti sur sa propre durée. Elle te génère souvent plus d'amortissements en début de période, mais demande une comptabilité précise. La méthode globale est plus simple : 85 % du prix sur 25 ans. Dans notre exemple, tu obtiens 9 925 €/an par composant contre 9 800 €/an en global — l'écart est faible ici. Demande conseil à ton expert-comptable.",
   },
   {
     q: "Puis-je modifier ma simulation après avoir vu les résultats ?",

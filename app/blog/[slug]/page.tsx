@@ -1,3 +1,4 @@
+import { espacesFines } from "@/lib/nombres";
 import Logo from "@/components/Logo";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -1544,7 +1545,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 }
 
 function renderInline(text: string) {
-  const parts = text.split(/\*\*(.*?)\*\*/g);
+  const parts = espacesFines(text).split(/\*\*(.*?)\*\*/g);
   return parts.map((part, i) =>
     i % 2 === 1
       ? <strong key={i} style={{ color: "#1A1612", fontWeight: 600 }}>{part}</strong>
@@ -1570,7 +1571,7 @@ function renderBlock(block: Block, i: number, sectionNumbers?: Map<string, numbe
           )}
           <h2 className="font-semibold leading-snug"
             style={{ fontSize: "1.15rem", color, letterSpacing: "-0.02em" }}>
-            {block.text}
+            {espacesFines(block.text)}
           </h2>
         </div>
       );
@@ -1579,7 +1580,7 @@ function renderBlock(block: Block, i: number, sectionNumbers?: Map<string, numbe
       return (
         <h3 key={i} id={block.id} className="font-medium mt-6 mb-3 scroll-mt-28"
           style={{ fontSize: "1rem", color: "#1A1612" }}>
-          {block.text}
+          {espacesFines(block.text)}
         </h3>
       );
     case "p":
@@ -1603,7 +1604,7 @@ function renderBlock(block: Block, i: number, sectionNumbers?: Map<string, numbe
       return (
         <div key={i} className="my-5 px-5 py-4 rounded-xl text-sm font-mono leading-relaxed"
           style={{ background: "rgba(78,31,18,0.06)", borderLeft: "3px solid #C95B2A", color: "#4E1F12" }}>
-          {block.text}
+          {espacesFines(block.text)}
         </div>
       );
     case "note":
@@ -1621,7 +1622,7 @@ function renderBlock(block: Block, i: number, sectionNumbers?: Map<string, numbe
               <tr style={{ background: "#1A1612" }}>
                 {block.head.map((h, j) => (
                   <th key={j} className="px-4 py-3 text-left font-medium text-xs uppercase tracking-wider"
-                    style={{ color: "rgba(245,240,232,0.7)" }}>{h}</th>
+                    style={{ color: "rgba(245,240,232,0.7)" }}>{espacesFines(h)}</th>
                 ))}
               </tr>
             </thead>
@@ -1682,7 +1683,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
           </div>
           <h1 className="font-light mb-0"
             style={{ fontSize: "clamp(1.5rem,3.5vw,2.4rem)", color: "#4E1F12", letterSpacing: "-0.03em", lineHeight: 1.2 }}>
-            {article.titre}
+            {espacesFines(article.titre)}
           </h1>
         </div>
       </div>
@@ -1694,7 +1695,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
           <div className="mb-10 space-y-4">
             {article.intro.map((para, i) => (
               <p key={i} className="text-sm leading-relaxed" style={{ color: "rgba(26,22,18,0.72)" }}>
-                {para}
+                {espacesFines(para)}
               </p>
             ))}
           </div>
@@ -1727,7 +1728,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
                               style={{ color, minWidth: "1.6rem" }}>
                               {(i + 1).toString().padStart(2, "0")}
                             </span>
-                            <span className="group-hover:underline leading-snug">{s.titre}</span>
+                            <span className="group-hover:underline leading-snug">{espacesFines(s.titre)}</span>
                           </a>
                         </li>
                       );

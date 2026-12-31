@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useState, type ReactNode } from "react";
 import type { Resultats } from "@/lib/computeResultats";
 import { comparerRegimes, indicateurs, type Regime } from "@/lib/analyseRentabilite";
@@ -31,12 +32,11 @@ function ReglagesAnalyse({ montant, duree, modifierMontant, modifierDuree, saiso
         <div className="flex items-center justify-between gap-2">
           <label className="text-sm font-semibold" htmlFor="loyer-analyse">{titre}</label>
           <div className="flex items-baseline gap-1 px-2 py-1 bg-white rounded-lg border border-[#4E1F12]/20 focus-within:ring-2 focus-within:ring-[#C25424]">
-            <input id="loyer-analyse" type="number" inputMode="decimal" min="0.01" step="0.01"
+            <ChampNombre id="loyer-analyse" min="0.01" step="0.01"
               className="w-[8ch] font-bold text-right outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
               value={saisie ?? montant} aria-invalid={invalide}
               onFocus={e => e.currentTarget.select()}
-              onChange={e => {
-                const v = e.currentTarget.value;
+              onValueChange={v => {
                 setSaisie(v);
                 if (Number(v) >= 0.01) modifierMontant(v);
               }}

@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useState } from "react";
 import type { ChampEstimable, Estimation } from "@/lib/estimations";
 
@@ -69,12 +70,11 @@ export default function MontantsEstimes({ estimations, valeurs, modifier, tauxNo
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <div className={`w-[7.5rem] sm:w-32 flex items-center rounded-lg border px-2 bg-white focus-within:ring-2 focus-within:ring-[#215887] ${modifie ? "text-[#4E1F12] border-[#4E1F12]/25" : "text-[#215887] border-[#215887]/30"}`}>
-                    <input id={"cout-" + champ} type="number" min="0" max={pourcentage ? 100 : undefined}
-                      aria-label={libelle + " (" + uniteChamp + ")"} step="any" inputMode="decimal" value={montant}
+                    <ChampNombre id={"cout-" + champ} min="0" max={pourcentage ? 100 : undefined}
+                      aria-label={libelle + " (" + uniteChamp + ")"} step="any" value={montant}
                       className="w-full min-w-0 py-2 font-semibold text-right text-base tabular-nums bg-transparent outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                       onFocus={e => e.currentTarget.select()}
-                      onChange={e => {
-                        const v = e.target.value;
+                      onValueChange={v => {
                         if (Number(v) >= 0 && (!pourcentage || Number(v) <= 100)) modifier(champ, v);
                       }}
                       onBlur={() => { if (!montant && !facultatif) modifier(champ, "0"); }} />

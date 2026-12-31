@@ -33,7 +33,7 @@ const articlesLmnp = [
   {
     slug: "airbnb-lmnp-2026",
     titre: "Airbnb et LMNP en 2026 : compatibilité, fiscalité, avantages et règles à connaître",
-    extrait: "Louer sur Airbnb est compatible avec le statut LMNP. Mais la fiscalité du meublé de tourisme a évolué en 2026 : abattement de 30 % (non classé) ou 50 % (classé), règles locales, cotisations sociales au-delà de 23 000 € et impact des amortissements sur la plus-value à la revente.",
+    extrait: "Louer sur Airbnb est compatible avec le statut LMNP. Mais la fiscalité du meublé de tourisme a évolué en 2026 : abattement de 30 % (non classé) ou 50 % (classé), règles locales, cotisations sociales au-delà de 23 000 € et impact des amortissements sur la plus-value à la revente.",
     date: "Mis à jour en août 2026",
   },
   {
@@ -66,7 +66,7 @@ const articlesActualite: typeof articlesLmnp = [
   {
     slug: "actualite-lmnp-2026",
     titre: "Actualité LMNP 2026 : Ce qui change vraiment pour les bailleurs",
-    extrait: "Le statut LMNP reste en vigueur en 2026, mais son environnement fiscal évolue : revalorisation du plafond micro-BIC à 83 600 €, prélèvements sociaux à 18,6 %, réforme de la plus-value, nouveau dispositif Jeanbrun en location nue, et durcissement des règles pour les meublés touristiques.",
+    extrait: "Le statut LMNP reste en vigueur en 2026, mais son environnement fiscal évolue : revalorisation du plafond micro-BIC à 83 600 €, prélèvements sociaux à 18,6 %, réforme de la plus-value, nouveau dispositif Jeanbrun en location nue, et durcissement des règles pour les meublés touristiques.",
     date: "Mis à jour en août 2026",
   },
 ];

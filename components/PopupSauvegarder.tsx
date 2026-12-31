@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useState } from "react";
 import Link from "next/link";
 import { SignUpButton } from "@clerk/nextjs";
@@ -156,7 +157,7 @@ export default function PopupSauvegarder({ plan, isSignedIn, userId, simulationD
         </div>
         <div className="mb-3">
           <label className={LBL} style={LBL_STYLE}>Surface (m²)</label>
-          <input type="number" value={surface} onChange={e => setSurface(e.target.value)}
+          <ChampNombre value={surface} onValueChange={setSurface}
             placeholder="Ex : 45" className={FIELD} style={FIELD_STYLE} />
         </div>
         <div>

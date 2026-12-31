@@ -171,7 +171,7 @@ export default function GuidePage() {
               fonctionnalités du simulateur</strong>, écran par écran : quoi mettre dans chaque champ et pourquoi,
               comment ton impôt est calculé ligne à ligne, comment fonctionne l&apos;amortissement, comment lire ton
               récapitulatif, et ce que contiennent les trois rapports PDF. Tout est illustré avec un exemple unique
-              qu&apos;on suit du début à la fin : un appartement à 250 000 €, loué 1 600 €/mois, avec 40 000 €
+              qu&apos;on suit du début à la fin : un appartement à 250 000 €, loué 1 600 €/mois, avec 40 000 €
               d&apos;apport.
             </p>
           </div>
@@ -241,7 +241,7 @@ export default function GuidePage() {
             <InfoBox>
               <strong>Ne gonfle pas ton loyer.</strong> C&apos;est l&apos;erreur la plus fréquente. Prends le loyer
               réellement pratiqué pour un bien équivalent dans le même quartier, pas celui annoncé par le vendeur. Un
-              loyer surestimé de 100 €/mois, ce sont 1 200 €/an de cash-flow imaginaire — et une mauvaise surprise à
+              loyer surestimé de 100 €/mois, ce sont 1 200 €/an de cash-flow imaginaire — et une mauvaise surprise à
               la première mise en location.
             </InfoBox>
             <KeyPoint label="Charges locataire">Elles ne sont pas incluses dans ton rendement puisqu&apos;elles ne t&apos;appartiennent pas. Le simulateur les intègre en revanche dans ta base fiscale, comme le fait l&apos;administration.</KeyPoint>
@@ -266,10 +266,10 @@ export default function GuidePage() {
             <InfoBox>
               <strong>Attention aux champs exprimés en pourcentage.</strong> Ils paraissent anodins et pèsent lourd.
               Ton assurance PNO + GLI à 3 % de ton loyer annuel, ce sont 576 €/an. Ta gestion locative à 6 %, ce sont
-              1 152 €/an. Mis bout à bout, ces deux lignes peuvent te coûter plus de 140 €/mois de cash-flow.
+              1 152 €/an. Mis bout à bout, ces deux lignes peuvent te coûter plus de 140 €/mois de cash-flow.
             </InfoBox>
             <div style={{ marginTop: 20 }}>
-              <KeyPoint label="Taxe foncière">Demande le montant exact au vendeur avant de faire une offre. Une TF à 2 500 €/an sur un loyer de 1 600 €/mois, c&apos;est un mois et demi de loyer qui part chaque année.</KeyPoint>
+              <KeyPoint label="Taxe foncière">Demande le montant exact au vendeur avant de faire une offre. Une TF à 2 500 €/an sur un loyer de 1 600 €/mois, c&apos;est un mois et demi de loyer qui part chaque année.</KeyPoint>
               <KeyPoint label="Comptabilité">Obligatoire au régime réel, entre 400 et 800 €/an. Ça peut sembler contraignant — mais c&apos;est ce cabinet qui te sauvera en cas de contrôle fiscal.</KeyPoint>
               <KeyPoint label="Entretien">Beaucoup l&apos;oublient complètement. Provisionne 0,5 à 1 % de ton prix d&apos;achat par an, sinon ton cash-flow réel sera systématiquement moins bon que ta simulation.</KeyPoint>
             </div>
@@ -311,7 +311,7 @@ export default function GuidePage() {
         <div style={wrap}>
           <SectionHeading num={5} title="Les deux régimes fiscaux LMNP" sub="Régime Réel Simplifié ou Micro-BIC" />
           <p style={prose}>
-            En LMNP, tu relèves par défaut du Micro-BIC jusqu&apos;à 77 700 €/an de revenus meublés. Au-delà, ou sur
+            En LMNP, tu relèves par défaut du Micro-BIC jusqu&apos;à 77 700 €/an de revenus meublés. Au-delà, ou sur
             option, tu bascules au régime réel. Ces deux régimes ne calculent pas ton impôt de la même façon du tout —
             et l&apos;écart peut représenter plusieurs milliers d&apos;euros par an.
           </p>
@@ -334,7 +334,7 @@ export default function GuidePage() {
             <InfoBox>
               <strong>Ton impôt = base imposable × (TMI + prélèvements sociaux).</strong> Les prélèvements sociaux
               s&apos;élèvent à 17,2 % sur les revenus BIC. Avec une TMI à 30 %, ton taux global est donc de 47,2 %.
-              Sur une base de 9 900 € en Micro-BIC, tu paies 4 811 €. Tu n&apos;as pas à calculer ça toi-même : tu
+              Sur une base de 9 900 € en Micro-BIC, tu paies 4 811 €. Tu n&apos;as pas à calculer ça toi-même : tu
               saisis simplement ta TMI, le simulateur intègre les prélèvements sociaux automatiquement.
             </InfoBox>
             <div>
@@ -353,7 +353,7 @@ export default function GuidePage() {
         <div style={wrap}>
           <SectionHeading num={7} title="Quel régime choisir ?" sub="La comparaison chiffrée sur notre exemple" />
           <p style={prose}>
-            Sur notre exemple (appartement 250 000 €, crédit 235 000 €, loyer 1 600 €/mois, TMI 30 %), le tableau
+            Sur notre exemple (appartement 250 000 €, crédit 235 000 €, loyer 1 600 €/mois, TMI 30 %), le tableau
             ci-dessous te montre pourquoi le régime réel l&apos;emporte presque toujours dès que tu as un crédit en
             cours.
           </p>
@@ -381,9 +381,9 @@ export default function GuidePage() {
           </p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 12, marginTop: 20 }}>
             {[
-              { titre: "Loyer +100 €/mois", impact: "+1 200 €/an de revenus, soit +100 €/mois de cash-flow avant impôt. Sur 20 ans, ce sont 24 000 € de revenus en plus.", color: "#1A7A52" },
-              { titre: "Apport +20 000 €", impact: "Ton crédit baisse de 20 000 €, ta mensualité d'environ 115 €/mois — donc +115 €/mois de cash-flow. Mais tu immobilises 20 000 € de liquidités.", color: "#2A7080" },
-              { titre: "Taux +0,5 %", impact: "Sur 235 000 € et 20 ans, ta mensualité grimpe d'environ 60 €/mois. Ton cash-flow se dégrade d'autant.", color: "#C95B2A" },
+              { titre: "Loyer +100 €/mois", impact: "+1 200 €/an de revenus, soit +100 €/mois de cash-flow avant impôt. Sur 20 ans, ce sont 24 000 € de revenus en plus.", color: "#1A7A52" },
+              { titre: "Apport +20 000 €", impact: "Ton crédit baisse de 20 000 €, ta mensualité d'environ 115 €/mois — donc +115 €/mois de cash-flow. Mais tu immobilises 20 000 € de liquidités.", color: "#2A7080" },
+              { titre: "Taux +0,5 %", impact: "Sur 235 000 € et 20 ans, ta mensualité grimpe d'environ 60 €/mois. Ton cash-flow se dégrade d'autant.", color: "#C95B2A" },
               { titre: "TMI 11 % au lieu de 30 %", impact: "En Micro-BIC, ton impôt est divisé par deux environ. Au réel il est déjà à 0 € — le régime réel reste optimal quelle que soit ta TMI.", color: "#C95B2A" },
               { titre: "Charges +500 €/an", impact: "Impact direct de −42 €/mois sur ton cash-flow. Au réel, ces charges sont déductibles : ton impôt baisse en proportion.", color: "#B03A2A" },
               { titre: "Durée 25 ans au lieu de 20", impact: "Ta mensualité baisse, ton cash-flow mensuel s'améliore — mais tu paies davantage d'intérêts sur la durée totale.", color: "#4E1F12" },
@@ -415,9 +415,9 @@ export default function GuidePage() {
             imposable diminue, ton impôt aussi, et ton compte bancaire ne bouge pas d&apos;un centime sur ce poste.
           </InfoBox>
           <p style={prose}>
-            Dans notre exemple, tes amortissements annuels s&apos;élèvent à <strong>9 925 €</strong> pour un résultat
-            avant amortissement de 7 512 €. L&apos;amortissement efface donc entièrement ce résultat : ta base
-            imposable tombe à 0 €, et l&apos;excédent de 2 413 € est reporté sur l&apos;année suivante.
+            Dans notre exemple, tes amortissements annuels s&apos;élèvent à <strong>9 925 €</strong> pour un résultat
+            avant amortissement de 7 512 €. L&apos;amortissement efface donc entièrement ce résultat : ta base
+            imposable tombe à 0 €, et l&apos;excédent de 2 413 € est reporté sur l&apos;année suivante.
           </p>
           <div style={{ marginTop: 20 }}>
             <KeyPoint label="Ce qui s'amortit">Ton bien hors terrain (environ 85 % du prix), ton mobilier, tes travaux et tes frais de notaire.</KeyPoint>
@@ -454,8 +454,8 @@ export default function GuidePage() {
             ))}
           </div>
           <div style={{ marginTop: 24 }}><InfoBox color="#4E1F12">
-            Sur notre exemple, la méthode par composant te génère <strong>9 925 €/an</strong> contre
-            <strong> 9 800 €/an</strong> en global — un écart de 125 €/an seulement. Mais si ton bien comporte des
+            Sur notre exemple, la méthode par composant te génère <strong>9 925 €/an</strong> contre
+            <strong> 9 800 €/an</strong> en global — un écart de 125 €/an seulement. Mais si ton bien comporte des
             travaux importants ou un mobilier conséquent, l&apos;écart peut devenir nettement plus significatif en ta
             faveur.
           </InfoBox></div>
@@ -529,7 +529,7 @@ export default function GuidePage() {
             <div style={{ fontSize: 13, color: "rgba(245,240,232,0.7)", lineHeight: 1.75 }}>
               Chaque mois, tu rembourses un peu moins d&apos;intérêts et un peu plus de capital. Si tes loyers
               augmentent et que tes charges restent stables, ton cash-flow s&apos;améliore progressivement. Et à
-              l&apos;an 21 dans notre exemple, ton crédit est soldé : les 1 412 €/mois de mensualité disparaissent
+              l&apos;an 21 dans notre exemple, ton crédit est soldé : les 1 412 €/mois de mensualité disparaissent
               d&apos;un coup, et ton cash-flow devient massivement positif.
             </div>
           </div>

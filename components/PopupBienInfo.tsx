@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useState } from "react";
 
 export interface BienInfo {
@@ -98,10 +99,9 @@ export default function PopupBienInfo({ initial, onConfirm, onClose, ctaLabel = 
           {/* Surface */}
           <div>
             <label className={LBL} style={LBL_STYLE}>Surface (m²)</label>
-            <input
-              type="number"
+            <ChampNombre
               value={surface}
-              onChange={e => setSurface(e.target.value)}
+              onValueChange={setSurface}
               placeholder="Ex : 45"
               className={FIELD}
               style={FIELD_STYLE}

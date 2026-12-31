@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useEffect, useState } from "react";
 import { useUser } from "@clerk/nextjs";
 import {
@@ -66,7 +67,7 @@ export default function ProfilInvestisseurSection() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className={ETIQ}>Apport (€)</label>
-            <input type="number" value={p.apport} onChange={e => maj("apport", e.target.value)}
+            <ChampNombre value={p.apport} onValueChange={v => maj("apport", v)}
               placeholder="0" className={CHAMP} style={CHAMP_STYLE} />
           </div>
           <div>

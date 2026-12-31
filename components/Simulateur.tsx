@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
 import ProjectionCashflow from "./ProjectionCashflow";
@@ -617,7 +618,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                       annoncePartielle.type === "ma" ? "Maison" : annoncePartielle.type === "ap" ? "Appartement" : null,
                       annoncePartielle.prix ? annoncePartielle.prix.toLocaleString("fr-FR") + " €" : null,
                       annoncePartielle.pieces ? annoncePartielle.pieces + (annoncePartielle.pieces === 1 ? " pièce" : " pièces") : null,
-                      annoncePartielle.surface ? annoncePartielle.surface + " m²" : null,
+                      annoncePartielle.surface ? annoncePartielle.surface.toLocaleString("fr-FR") + " m²" : null,
                       annoncePartielle.villeLabel,
                     ].filter(Boolean).join(" · ")}
                   </p>
@@ -637,7 +638,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 <textarea id="extrait-annonce" rows={4} maxLength={100000}
                   disabled={annonceEnCours} value={annonceContenu}
                   onChange={e => { setAnnonceContenu(e.target.value); setAnnoncePartielle(null); setAnnonceErreur(null); }}
-                  placeholder="Ex. Appartement T2 à Nantes, 42 m², 189 000 €, charges de 85 €/mois"
+                  placeholder="Ex. Appartement T2 à Nantes, 42 m², 189 000 €, charges de 85 €/mois"
                   className="w-full px-3 py-2.5 text-sm rounded-lg resize-y focus:outline-none focus:ring-1 focus:ring-[#C95B2A]"
                   style={{ background: "#FDFBF7", border: "0.5px solid rgba(26,22,18,0.15)", color: "#1A1612" }}
                 />
@@ -668,7 +669,7 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                     {[
                       annonceLue.type === "ma" ? "Maison" : annonceLue.type === "ap" ? "Appartement" : null,
                       annonceLue.pieces && annonceLue.pieces + (annonceLue.pieces === 1 ? " pièce" : " pièces"),
-                      annonceLue.surface && annonceLue.surface + " m²",
+                      annonceLue.surface && annonceLue.surface.toLocaleString("fr-FR") + " m²",
                       annonceLue.villeLabel, annonceLue.codePostal,
                     ].filter(Boolean).join(" · ") || annonceLue.titre || annonceLue.url}
                   </div>
@@ -679,11 +680,13 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 Saisie manuelle — renseignez le bien et votre financement.
               </p>
             )}
-            <button onClick={repasserAuLien}
-              className="text-[13px] font-semibold px-4 py-2.5 rounded-lg transition-opacity hover:opacity-[0.88]"
-              style={{ background: "rgba(201,91,42,0.1)", color: "#C95B2A", border: "1px solid rgba(201,91,42,0.28)", cursor: "pointer" }}>
-              {annonceLue ? "Importer une autre annonce" : "Entrer le lien de l'annonce"}
-            </button>
+            {annonceLue && (
+              <button onClick={repasserAuLien}
+                className="text-[13px] font-semibold px-4 py-2.5 rounded-lg transition-opacity hover:opacity-[0.88]"
+                style={{ background: "rgba(201,91,42,0.1)", color: "#C95B2A", border: "1px solid rgba(201,91,42,0.28)", cursor: "pointer" }}>
+                Importer une autre annonce
+              </button>
+            )}
           </div>
 
           {annonceLue?.sourceWeb && (
@@ -749,15 +752,15 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex flex-col">
                   <label className={LABEL} style={{ minHeight: "2.5em", display: "block" }}>Prix d&apos;achat (€) · Notaire {tauxFrais}</label>
-                  <input id="prix-bien" type="number" value={form.prix}
-                    onChange={e => updateField("prix", e.target.value)}
+                  <ChampNombre id="prix-bien" value={form.prix}
+                    onValueChange={v => updateField("prix", v)}
                     onBlur={() => handleBlur("prix")}
-                    placeholder="250 000" className={INPUT} style={styleChamp("prix")} />
+                    placeholder="250 000" className={INPUT} style={styleChamp("prix")} />
                 </div>
                 <div className="flex flex-col">
                   <label className={LABEL} style={{ minHeight: "2.5em" }}>Travaux (€)</label>
-                  <input type="number" value={form.travaux}
-                    onChange={e => updateField("travaux", e.target.value)}
+                  <ChampNombre value={form.travaux}
+                    onValueChange={v => updateField("travaux", v)}
                     onBlur={() => handleBlur("travaux")}
                     placeholder="0" className={INPUT} style={INPUT_STYLE} />
                 </div>
@@ -766,15 +769,15 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
                   <label className={LABEL}>Mobilier (€)</label>
-                  <input type="number" value={form.mobilier}
-                    onChange={e => updateField("mobilier", e.target.value)}
+                  <ChampNombre value={form.mobilier}
+                    onValueChange={v => updateField("mobilier", v)}
                     onBlur={() => handleBlur("mobilier")}
                     className={INPUT} style={styleChamp("mobilier")} />
                 </div>
                 <div>
                   <label className={LABEL}>Frais de notaire (€)</label>
-                  <input type="number" value={form.notaire}
-                    onChange={e => updateField("notaire", e.target.value)}
+                  <ChampNombre value={form.notaire}
+                    onValueChange={v => updateField("notaire", v)}
                     onBlur={() => handleBlur("notaire")}
                     className={INPUT} style={styleChamp("notaire", AUTO_STYLE)} />
                 </div>
@@ -783,8 +786,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className={LABEL}>Apport personnel (€)</label>
-                  <input type="number" value={form.apport}
-                    onChange={e => updateField("apport", e.target.value)}
+                  <ChampNombre value={form.apport}
+                    onValueChange={v => updateField("apport", v)}
                     onBlur={() => handleBlur("apport")}
                     placeholder="0" className={INPUT} style={INPUT_STYLE} />
                 </div>
@@ -793,8 +796,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
               <div className="grid grid-cols-2 gap-4 items-end">
                 <div>
                   <label className={LABEL} htmlFor="taxe-fonciere">Taxe foncière/an (€)</label>
-                  <input id="taxe-fonciere" type="number" value={form.taxeFonciere}
-                    onChange={e => updateField("taxeFonciere", e.target.value)}
+                  <ChampNombre id="taxe-fonciere" value={form.taxeFonciere}
+                    onValueChange={v => updateField("taxeFonciere", v)}
                     onBlur={() => handleBlur("taxeFonciere")}
                     placeholder="À renseigner" className={INPUT} style={styleChamp("taxeFonciere")} />
                 </div>
@@ -803,8 +806,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                     Charges copropriété/an (€)
                     {form.type !== "ap" && <span className="ml-1 text-[10px] normal-case tracking-normal" style={{ color: "rgba(26,22,18,0.35)" }}>maison</span>}
                   </label>
-                  <input type="number" value={form.chargesCopro}
-                    onChange={e => updateField("chargesCopro", e.target.value)}
+                  <ChampNombre value={form.chargesCopro}
+                    onValueChange={v => updateField("chargesCopro", v)}
                     onBlur={() => handleBlur("chargesCopro")}
                     placeholder="0"
                     className={INPUT}
@@ -897,8 +900,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                   <div>
                     <label className={LABEL}>Prix moyen par nuitée</label>
                     <div className="relative">
-                      <input type="number" value={prixNuitee}
-                        onChange={e => setPrixNuitee(e.target.value)}
+                      <ChampNombre value={prixNuitee}
+                        onValueChange={setPrixNuitee}
                         placeholder="Ex : 80" className={INPUT} style={{ ...INPUT_STYLE, paddingRight: "28px" }} />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium pointer-events-none"
                         style={{ color: "rgba(26,22,18,0.45)" }}>€</span>
@@ -938,16 +941,16 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                 <div className="grid grid-cols-2 gap-3">
                   <div className="flex flex-col">
                     <label className={LABEL} style={{ minHeight: "2.5em" }}>Loyer HC / mois (€)</label>
-                    <input id="loyer-bien" type="number" value={form.loyer}
-                      onChange={e => updateField("loyer", e.target.value)}
+                    <ChampNombre id="loyer-bien" value={form.loyer}
+                      onValueChange={v => updateField("loyer", v)}
                       onBlur={() => handleBlur("loyer")}
-                      placeholder="Ex : 1 100" className={INPUT} style={styleChamp("loyer")} />
+                      placeholder="Ex : 1 100" className={INPUT} style={styleChamp("loyer")} />
                     <p className="text-[10px] mt-1" style={{ color: "rgba(26,22,18,0.4)" }}>Hors charges locataire</p>
                   </div>
                   <div className="flex flex-col">
                     <label className={LABEL} style={{ minHeight: "2.5em" }}>Charges locataire / mois (€)</label>
-                    <input type="number" value={form.chargesLoyer}
-                      onChange={e => updateField("chargesLoyer", e.target.value)}
+                    <ChampNombre value={form.chargesLoyer}
+                      onValueChange={v => updateField("chargesLoyer", v)}
                       onBlur={() => handleBlur("chargesLoyer")}
                       placeholder="0" className={INPUT} style={INPUT_STYLE} />
                     <p className="text-[10px] mt-1" style={{ color: "rgba(26,22,18,0.4)" }}>Neutral — non inclus dans le rendement</p>
@@ -974,11 +977,11 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                         </thead>
                         <tbody>
                           {[
-                            ["Jusqu'à 10 225 €", "0 %"],
-                            ["10 226 € – 26 070 €", "11 %"],
-                            ["26 071 € – 74 545 €", "30 %"],
-                            ["74 546 € – 160 336 €", "41 %"],
-                            ["Plus de 160 336 €", "45 %"],
+                            ["Jusqu'à 10 225 €", "0 %"],
+                            ["10 226 € – 26 070 €", "11 %"],
+                            ["26 071 € – 74 545 €", "30 %"],
+                            ["74 546 € – 160 336 €", "41 %"],
+                            ["Plus de 160 336 €", "45 %"],
                           ].map(([tranche, taux]) => (
                             <tr key={taux} style={{ borderBottom: "1px solid rgba(245,240,232,0.08)" }}>
                               <td className="py-0.5" style={{ color: "rgba(245,240,232,0.85)" }}>{tranche}</td>
@@ -1120,8 +1123,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                         <div className="flex items-center justify-between gap-3">
                           <label className={LABEL} style={{ margin: 0, flex: 1 }}>Entretien courant</label>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <input type="number" value={form.entretienCourant}
-                              onChange={e => updateField("entretienCourant", e.target.value)}
+                            <ChampNombre value={form.entretienCourant}
+                              onValueChange={v => updateField("entretienCourant", v)}
                               onBlur={() => handleBlur("entretienCourant")}
                               className={INPUT} style={{ ...styleChamp("entretienCourant"), width: "88px" }} />
                             <span className="text-xs" style={{ color: "rgba(26,22,18,0.45)", whiteSpace: "nowrap" }}>€/an</span>
@@ -1132,8 +1135,8 @@ export default function Simulateur({ onShowResults }: { onShowResults?: (visible
                         <div className="flex items-center justify-between gap-3">
                           <label className={LABEL} style={{ margin: 0, flex: 1 }}>Comptabilité LMNP</label>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <input type="number" value={form.comptabilite}
-                              onChange={e => updateField("comptabilite", e.target.value)}
+                            <ChampNombre value={form.comptabilite}
+                              onValueChange={v => updateField("comptabilite", v)}
                               onBlur={() => handleBlur("comptabilite")}
                               placeholder="800" className={INPUT} style={{ ...styleChamp("comptabilite"), width: "88px" }} />
                             <span className="text-xs" style={{ color: "rgba(26,22,18,0.45)", whiteSpace: "nowrap" }}>€/an</span>

@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import { useState } from "react";
 import type { fourchetteLoyer } from "@/lib/estimations";
 import { occupationValide, type Occupation } from "@/lib/revenusLocation";
@@ -52,10 +53,10 @@ export default function RevenusLocation({
           <h1 id="titre-revenu" className="text-lg font-medium tracking-tight">{titre}</h1>
           <div className={`mt-1 flex justify-center items-baseline gap-2 font-bold leading-tight tracking-tight text-[clamp(2rem,10vw,4rem)] ${estime ? "text-[#215887]" : ""}`}>
             {occupation || edition || !valide ? (
-              <input aria-label={occupation ? "Prix par nuit en euros" : "Loyer mensuel hors charges en euros"}
-                type="number" inputMode="decimal" min="0.01" step="0.01" value={montant}
+              <ChampNombre aria-label={occupation ? "Prix par nuit en euros" : "Loyer mensuel hors charges en euros"}
+                min="0.01" step="0.01" value={montant}
                 placeholder={occupation ? "Ex. 90" : "Ex. 850"}
-                onChange={e => { setEdition(true); modifierMontant(e.target.value); }}
+                onValueChange={v => { setEdition(true); modifierMontant(v); }}
                 onBlur={() => setEdition(false)}
                 onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
                 autoFocus={edition} onFocus={e => e.currentTarget.select()}

@@ -1,5 +1,6 @@
 "use client";
 
+import ChampNombre from "@/components/ChampNombre";
 import Link from "next/link";
 import { useState } from "react";
 import DialogueRapport from "@/components/DialogueRapport";
@@ -88,8 +89,8 @@ function Fiche({ bien, modifier, fermer }: Pick<Props, "bien" | "modifier"> & { 
               onChange={e => saisir({ ...saisie, pieces: e.target.value })} />
           </label>
           <label>Surface (m²)
-            <input className={champ} type="number" inputMode="decimal" min={0.01} step="any" value={saisie.surface}
-              onChange={e => saisir({ ...saisie, surface: e.target.value })} />
+            <ChampNombre className={champ} min={0.01} step="any" value={saisie.surface}
+              onValueChange={v => saisir({ ...saisie, surface: v })} />
           </label>
         </div>
         <label className="block">Commentaire <span className="font-normal text-[#705C50]">· uniquement dans la Synthèse détaillée</span>
